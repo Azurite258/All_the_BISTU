@@ -25,7 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bistu.allthebistu.data.Course
 import com.bistu.allthebistu.data.Source
-import com.bistu.allthebistu.data.StudyReport
+import com.bistu.allthebistu.data.chaoxing.SyncReport
 import com.bistu.allthebistu.data.event.EventTag
 import com.bistu.allthebistu.data.event.UserEvent
 import com.bistu.allthebistu.ui.ai.AiPlanEntryCard
@@ -55,7 +55,6 @@ fun StudyScreen(
     uiState: ScheduleUiState,
     colorScheme: Int,
     isDark: Boolean,
-    report: StudyReport? = null,
     /** 用户自己加的日程（本地存储，见 EventStore） */
     events: List<UserEvent> = emptyList(),
     /** 点某条日程 → 打开编辑面板 */
@@ -66,6 +65,20 @@ fun StudyScreen(
     onOpenTextbooks: () -> Unit = {},
     /** 教材库里有几本，用来在入口卡上显示 */
     textbookCount: Int = 0,
+    /** 点「超星学习通」卡片 → 没登录就进登录页，登录过就就地同步 */
+    onOpenChaoxing: () -> Unit = {},
+    /** 长按卡片 → 重新登录（换号 / 重新登一次） */
+    onReloginChaoxing: () -> Unit = {},
+    /** 点卡片上的「查看全部」→ 打开作业/考试清单页 */
+    onOpenWorks: () -> Unit = {},
+    /** 超星是否已登录（决定卡片副标题） */
+    chaoxingLoggedIn: Boolean = false,
+    /** 正在同步（卡片显示进度、点不动） */
+    chaoxingSyncing: Boolean = false,
+    /** 同步进度文案，如「作业：高等数学(2)」 */
+    chaoxingProgress: String = "",
+    /** 上次同步结果，用来在卡片上列待交作业 */
+    chaoxingReport: SyncReport? = null,
     modifier: Modifier = Modifier
 ) {
     val data = uiState.loadResult?.data
@@ -106,14 +119,6 @@ fun StudyScreen(
 
     // 学期总周数：教学周给多少算多少，没有教学周就用课程覆盖的最后一周
     val totalWeeks = remember(data) { data?.displayWeekRange?.last ?: 20 }
-
-    // 已选学分：同一门课可能被拆成多个课块（换教室/换周次），按课程码去重后再加
-    val semesterCredit = remember(data) { semesterCreditOf(data?.courses.orEmpty()) }
-    val courseCount = remember(data) { distinctCourseCount(data?.courses.orEmpty()) }
-    // 只有学分、没有上课时间的课（线上课 / 安全教育 / 职业规划…）
-    val unarrangedCount = remember(data) {
-        data?.courses?.distinctBy { it.code.ifBlank { it.name } }?.count { !it.isArranged } ?: 0
-    }
 
     // 和课表页共用同一套「课程名 → 色板索引」，两边的颜色才对得上
     val paletteIndex = remember(data) {
@@ -156,18 +161,17 @@ fun StudyScreen(
             )
 
             else -> {
+                // 学期进度 + 学习通数据合成一张卡：两个内容都只有一两行，
+                // 各自占一张卡上下堆着看很松散，合并后省一截高度
                 SemesterOverviewCard(
                     week = week,
                     totalWeeks = totalWeeks,
-                    credit = semesterCredit,
-                    courseCount = courseCount,
-                    unarrangedCount = unarrangedCount,
-                    report = report
+                    loggedIn = chaoxingLoggedIn,
+                    syncing = chaoxingSyncing,
+                    syncProgress = chaoxingProgress,
+                    chaoxing = chaoxingReport,
+                    onClick = onOpenChaoxing
                 )
-
-                Spacer(Modifier.height(LocalUiMetrics.current.cardGap))
-
-                TodaySummary(courses = todayCourses, nowMinutes = nowMinutes)
 
                 Spacer(Modifier.height(LocalUiMetrics.current.cardGap))
 
@@ -231,6 +235,20 @@ fun StudyScreen(
 
                 Spacer(Modifier.height(LocalUiMetrics.current.cardGap))
 
+                // 超星学习通：卡片本身就是入口，登录/同步都不再有中间页。
+                // 放在 AI 学习计划之上——它是「今天要交什么」的硬信息，优先级高于计划建议
+                ChaoxingEntryCard(
+                    loggedIn = chaoxingLoggedIn,
+                    syncing = chaoxingSyncing,
+                    progress = chaoxingProgress,
+                    report = chaoxingReport,
+                    onClick = onOpenChaoxing,
+                    onLongClick = onReloginChaoxing,
+                    onOpenWorks = onOpenWorks
+                )
+
+                Spacer(Modifier.height(LocalUiMetrics.current.cardGap))
+
                 // AI 学习计划：这里只放一张两行的小入口卡，输入和结果都在二级页。
                 // 上一版把键盘、按钮、结果列表全塞进来，把学习页撑得老长，
                 // 还和「学期进度」「今日日程」抢注意力（2026-11-04 用户改稿）。
@@ -252,42 +270,49 @@ fun StudyScreen(
 }
 
 /**
- * 学期概览：这学期的整体进度与已选学分。
+ * 学习页顶部那张卡：学期进度 + 学习通数据（作业未写 / 通知未读）。
  *
- * 放在学习页最上面，回答「这学期还剩多久、我这学期上了多少学分」。
- * 注意「已选学分」是从课表里每门课的 credit 字段累加出来的，
- * 含义是**本学期选了哪些课、合计多少学分**，不是「已修学分」——
- * 后者要等成绩接口接通后才能算。
+ * 2026-11-26 合并：原来「学期进度」「今天几节课」「作业/通知」三张卡各占一块，
+ * 每张都只有一两行内容，上下堆着看很松散。现在**一张卡两段**：
+ * 上面一条进度，下面两个数字。学分那三个数字去掉了 —— 那是偶尔查一次的信息，
+ * 天天盯着学习页看不值得占位置。
+ *
+ * 整张卡可点：等同点下面的超星卡（没登录进登录页，登录过就地同步）。
  */
 @Composable
 private fun SemesterOverviewCard(
     week: Int,
     totalWeeks: Int,
-    credit: Double,
-    courseCount: Int,
-    unarrangedCount: Int,
-    report: StudyReport?
+    loggedIn: Boolean,
+    syncing: Boolean,
+    syncProgress: String,
+    chaoxing: SyncReport?,
+    onClick: () -> Unit
 ) {
-    val progress = (week.toFloat() / totalWeeks.coerceAtLeast(1)).coerceIn(0f, 1f)
+    val colors = MaterialTheme.colorScheme
+    val barProgress = (week.toFloat() / totalWeeks.coerceAtLeast(1)).coerceIn(0f, 1f)
+    val pending = chaoxing?.pendingCount
+    val unread = chaoxing?.unreadNotices
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .styleCard()
+            .clickable(enabled = !syncing, onClick = onClick)
             .padding(16.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = "学期进度",
                 fontSize = 13.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = colors.onSurfaceVariant
             )
             Spacer(Modifier.weight(1f))
             Text(
                 text = "第 $week / $totalWeeks 周",
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface
+                color = colors.onSurface
             )
         }
 
@@ -299,65 +324,70 @@ private fun SemesterOverviewCard(
                 .fillMaxWidth()
                 .height(6.dp)
                 .clip(RoundedCornerShape(3.dp))
-                .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+                .background(colors.outline.copy(alpha = 0.35f))
         ) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth(progress)
+                    .fillMaxWidth(barProgress)
                     .fillMaxHeight()
                     .clip(RoundedCornerShape(3.dp))
-                    .background(MaterialTheme.colorScheme.primary)
+                    .background(colors.primary)
             )
         }
 
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(16.dp))
 
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (report != null && report.creditsRequired > 0.0) {
-                // 有教务的学业数据时，用官方的「已修 / 要求」
-                StatBlock(
-                    value = formatCredit(report.creditsEarned),
-                    unit = "/ ${formatCredit(report.creditsRequired)} 学分",
-                    label = "已修 / 要求",
-                    modifier = Modifier.weight(1f)
-                )
-                StatBlock(
-                    value = formatCredit(report.creditsSelection),
-                    unit = "学分",
-                    label = "本学期已选",
-                    modifier = Modifier.weight(1f)
-                )
-            } else {
-                StatBlock(
-                    value = formatCredit(credit),
-                    unit = "学分",
-                    label = "本学期已选",
-                    modifier = Modifier.weight(1f)
-                )
-                StatBlock(
-                    value = courseCount.toString(),
-                    unit = "门",
-                    label = "课程",
-                    modifier = Modifier.weight(1f)
-                )
-            }
+        // 两个数字之间用一条竖线分隔，避免并排看不出边界
+        Row(verticalAlignment = Alignment.Top) {
             StatBlock(
-                value = (totalWeeks - week).coerceAtLeast(0).toString(),
-                unit = "周",
-                label = "距学期结束",
+                value = statText(syncing, pending),
+                unit = if (pending == null || syncing) "" else "条",
+                label = "作业未写",
+                modifier = Modifier.weight(1f)
+            )
+            StatBlock(
+                value = statText(syncing, unread),
+                unit = if (unread == null || syncing) "" else "条",
+                label = "通知未读",
                 modifier = Modifier.weight(1f)
             )
         }
 
-        // 有些课没有排上课时间（线上课/安全教育），它们不在课表里但学分要算
-        if (unarrangedCount > 0) {
-            Spacer(Modifier.height(10.dp))
-            Text(
-                text = "另有 $unarrangedCount 门未排课的课程，已计入学分但不显示在课表",
-                fontSize = 11.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
+        Spacer(Modifier.height(10.dp))
+
+        Text(
+            text = statsSubtitle(loggedIn, syncing, syncProgress, chaoxing),
+            fontSize = 11.sp,
+            color = if (chaoxing?.fatal != null && !syncing) colors.error else colors.onSurfaceVariant,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+/** 同步中不显示旧数字（会让人以为已经更新了），用省略号顶住位置别让卡片跳动 */
+private fun statText(syncing: Boolean, value: Int?): String = when {
+    syncing -> "…"
+    value == null -> "—"
+    else -> value.toString()
+}
+
+private fun statsSubtitle(
+    loggedIn: Boolean,
+    syncing: Boolean,
+    progress: String,
+    report: SyncReport?
+): String {
+    val nearest = report?.nearestDue
+    return when {
+        syncing -> progress.ifBlank { "正在同步学习通…" }
+        // 有缓存就先报数据，别因为「没登录」把已有的数字说成没有
+        report == null -> if (loggedIn) "点一下同步学习通" else "登录学习通后自动统计"
+        report.fatal != null -> report.fatal
+        nearest != null ->
+            "最近截止：${nearest.courseName} · ${nearest.remainText.ifBlank { nearest.title }}"
+        report.noticeError != null -> "${report.noticeError}，点一下重试"
+        else -> "作业都交了"
     }
 }
 
@@ -397,6 +427,9 @@ private fun StatBlock(
  * 课表里同一门课可能被拆成多个课块（换教室、换周次），
  * 所以先按课程码去重再累加，否则学分会被重复计算。
  * 学分字段是字符串且可能为空，解析不出来就按 0 处理。
+ *
+ * 2026-11-26 起学习页不再显示学分（用户嫌占地方），这两个函数暂时没了界面调用方，
+ * 但单测还在守着它们 —— 之后「我的」页或成绩模块要用就直接接。
  */
 internal fun semesterCreditOf(courses: List<Course>): Double =
     courses.distinctBy { it.code.ifBlank { it.name } }
@@ -405,79 +438,6 @@ internal fun semesterCreditOf(courses: List<Course>): Double =
 /** 去重后的课程门数 */
 internal fun distinctCourseCount(courses: List<Course>): Int =
     courses.distinctBy { it.code.ifBlank { it.name } }.size
-
-/** 23.5 → "23.5"，23.0 → "23"，避免出现「23.0 学分」这种别扭写法 */
-private fun formatCredit(credit: Double): String {
-    if (credit <= 0.0) return "—"
-    return if (credit % 1.0 == 0.0) credit.toInt().toString()
-    else String.format(java.util.Locale.CHINA, "%.1f", credit)
-}
-
-/** 今日概览：几节、几门、首末节时间 */
-@Composable
-private fun TodaySummary(courses: List<Course>, nowMinutes: Int) {
-    val first = courses.minByOrNull { it.beginSection }
-    val last = courses.maxByOrNull { it.endSection }
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .styleCard()
-            .padding(16.dp)
-    ) {
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text(
-                text = if (courses.isEmpty()) "0" else courses.size.toString(),
-                fontSize = 34.sp,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = " 节课",
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 5.dp)
-            )
-        }
-
-        if (first != null && last != null) {
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = "${first.beginTime} 开始 · ${last.endTime} 结束",
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-
-        val running = courses.firstOrNull { stateOf(it, courses, nowMinutes) == ClassState.RUNNING }
-        val next = courses.firstOrNull { stateOf(it, courses, nowMinutes) == ClassState.NEXT }
-        if (running != null) {
-            Spacer(Modifier.height(10.dp))
-            StatusLine(
-                text = "正在上《${running.name}》 · ${running.room.ifBlank { "教室待定" }}",
-                color = Color(0xFF2E7D32)
-            )
-        } else if (next != null) {
-            val mins = (minutesOf(next.beginTime) ?: 0) - nowMinutes
-            Spacer(Modifier.height(10.dp))
-            StatusLine(
-                text = "下一节《${next.name}》 · ${durationText(mins)}后开始",
-                color = MaterialTheme.colorScheme.primary
-            )
-        }
-    }
-}
-
-@Composable
-private fun StatusLine(text: String, color: Color) {
-    Text(
-        text = text,
-        fontSize = 12.sp,
-        fontWeight = FontWeight.Medium,
-        color = color
-    )
-}
 
 /** 时间线的一行：左边时间，中间圆点与竖线，右边课程 */
 @Composable

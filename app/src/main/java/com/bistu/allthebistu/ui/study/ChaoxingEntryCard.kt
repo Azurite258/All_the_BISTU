@@ -1,0 +1,184 @@
+package com.bistu.allthebistu.ui.study
+
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.bistu.allthebistu.data.chaoxing.SyncReport
+import com.bistu.allthebistu.data.chaoxing.WorkStatus
+import com.bistu.allthebistu.ui.theme.styleCard
+
+/**
+ * 学习页上的「超星学习通」卡片。
+ *
+ * 这里**就是**超星的唯一入口，没有中间页：
+ * 没登录 → 点一下直接进网页登录；登录过 → 点一下就地同步，
+ * 同步结果（待交作业、剩余时间）直接长在这张卡上。
+ *
+ * 之前中间那页「诊断页」已经删掉了 —— 多了那一跳，用户还得再点一次才能登录，
+ * 而诊断信息本来就是给我们排障用的，写进 AppLog 就够了。
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun ChaoxingEntryCard(
+    loggedIn: Boolean,
+    syncing: Boolean,
+    progress: String,
+    report: SyncReport?,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit = {},
+    /** 点「查看全部」→ 打开作业清单页 */
+    onOpenWorks: () -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val pending = report?.courses
+        ?.flatMap { it.works }
+        ?.filter { it.status == WorkStatus.PENDING }
+        ?.sortedBy { it.dueAt ?: Long.MAX_VALUE }
+        .orEmpty()
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .styleCard()
+            .combinedClickable(
+                enabled = !syncing,
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
+            .padding(horizontal = 16.dp, vertical = 13.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "超星学习通",
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.onSurface
+            )
+            Spacer(Modifier.width(7.dp))
+            Text(
+                text = "测试中",
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Medium,
+                color = colors.onPrimary,
+                modifier = Modifier
+                    .background(colors.primary.copy(alpha = 0.62f), RoundedCornerShape(4.dp))
+                    .padding(horizontal = 5.dp, vertical = 1.dp)
+            )
+            Spacer(Modifier.weight(1f))
+            if (!syncing) {
+                Text(
+                    text = "›",
+                    fontSize = 16.sp,
+                    color = colors.onSurfaceVariant.copy(alpha = 0.7f)
+                )
+            }
+        }
+        Spacer(Modifier.height(3.dp))
+        Text(
+            text = subtitle(loggedIn, syncing, progress, report, pending.size),
+            fontSize = 12.sp,
+            color = if (report?.fatal != null && !syncing) colors.error else colors.onSurfaceVariant
+        )
+
+        // 待交作业直接列在这张卡上，最多 3 条（再多就不该塞在卡片里了）
+        if (!syncing && pending.isNotEmpty()) {
+            Spacer(Modifier.height(9.dp))
+            pending.take(3).forEach { work ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "${work.courseName} · ${work.title}",
+                        fontSize = 11.5.sp,
+                        color = colors.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = shortRemain(work.remainText),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = colors.primary
+                    )
+                }
+            }
+            if (pending.size > 3) {
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = "还有 ${pending.size - 3} 条待交…",
+                    fontSize = 11.sp,
+                    color = colors.onSurfaceVariant
+                )
+            }
+        }
+
+        // 卡片上最多只能列 3 条，剩下的必须有个去处 —— 否则 20 条待交作业
+        // 在界面上等于不存在。这一行是整张卡里唯一能进清单页的入口。
+        // 放在 if 外面：一条待交都没有时，清单页里还有「考试」可看。
+        if (!syncing && report != null && report.fatal == null) {
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onOpenWorks)
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (pending.isEmpty()) "查看全部作业和考试" else "查看全部 ${pending.size} 条待交",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = colors.primary
+                )
+                Spacer(Modifier.weight(1f))
+                Text(
+                    text = "›",
+                    fontSize = 15.sp,
+                    color = colors.primary
+                )
+            }
+        }
+    }
+}
+
+private fun subtitle(
+    loggedIn: Boolean,
+    syncing: Boolean,
+    progress: String,
+    report: SyncReport?,
+    pendingCount: Int,
+): String = when {
+    syncing -> progress.ifBlank { "正在同步作业…" }
+    !loggedIn -> "点一下登录学习通，之后自动拉作业"
+    report == null -> "已登录 · 点一下同步作业"
+    report.fatal != null -> "同步没成功：${report.fatal}（点一下重新登录）"
+    pendingCount > 0 -> "待交 $pendingCount 条 · 共 ${report.workCount} 条作业"
+    else -> "共 ${report.workCount} 条作业，都交了"
+}
+
+/** "剩余90小时37分钟" → "90小时37分钟"，卡片上省两个字的宽度 */
+private fun shortRemain(raw: String): String = raw.removePrefix("剩余").trim()

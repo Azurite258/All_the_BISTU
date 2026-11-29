@@ -26,8 +26,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bistu.allthebistu.data.auth.BistuAuth
 import com.bistu.allthebistu.data.auth.JwxtApi
+import com.bistu.allthebistu.data.auth.LoginResult
 import com.bistu.allthebistu.data.auth.SessionStore
 import com.bistu.allthebistu.data.auth.TestAccount
+import com.bistu.allthebistu.data.prefs.AppSettings
 import com.bistu.allthebistu.data.prefs.SettingsStore
 import com.bistu.allthebistu.ui.schedule.LoadErrorText
 import com.bistu.allthebistu.ui.theme.Study1Theme
@@ -325,7 +327,12 @@ class NativeLoginActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         setContent {
-            Study1Theme {
+            // 同超星登录页：主题/风格要按用户在「我的 → 外观」里的选择来，
+            // 走 Study1Theme 默认值会跟随系统，系统深色时会出现白字压浅底
+            val context = LocalContext.current
+            val settingsStore = remember { SettingsStore(context) }
+            val settings by settingsStore.settings.collectAsState(initial = AppSettings())
+            Study1Theme(themeMode = settings.themeMode, uiStyle = settings.uiStyle) {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     NativeLoginScreen(
                         onClose = { finish() },
@@ -354,6 +361,22 @@ fun NativeLoginScreen(
     var loading by remember { mutableStateOf(false) }
     var logs by remember { mutableStateOf<List<String>>(emptyList()) }
     var success by remember { mutableStateOf(false) }
+
+    // 登录失败后的强制冷却（秒）。一次失败就锁 10 秒 —— 学校 SSO 是
+    // 「同账号连续失败 N 次 → 临时锁定 M 分钟」，失败后立刻连点只会把自己锁在外面，
+    // 所以这里替用户强制停一下手。
+    var cooldown by remember { mutableStateOf(0) }
+    // 非空就弹窗：把「为什么失败 + 该核对什么」摆到眼前。
+    // 以前只往日志里塞一行，用户根本不看，只会接着点登录
+    var failDialog by remember { mutableStateOf<LoginFailDialog?>(null) }
+
+    // 倒计时：cooldown 每次变化就延时 1 秒再减 1，链式递减到 0
+    LaunchedEffect(cooldown) {
+        if (cooldown > 0) {
+            delay(1000)
+            cooldown -= 1
+        }
+    }
 
     fun addLog(msg: String) {
         val time = SimpleDateFormat("HH:mm:ss", Locale.CHINA).format(Date())
@@ -508,16 +531,39 @@ fun NativeLoginScreen(
                                 if (result.isSessionIssue) {
                                     addLog("提示: 若连校园网，请先在浏览器完成上网认证；关闭 VPN/代理后再试")
                                 }
+                                // 任何一次失败都强制停手 10 秒，并弹窗说清该核对什么
+                                cooldown = LOGIN_COOLDOWN_SECONDS
+                                failDialog = if (result.isLocked) {
+                                    addLog("⚠️ 账号可能已被学校侧临时锁定，先别重试")
+                                    LoginFailDialog(
+                                        title = "账号可能已被临时锁定",
+                                        body = lockedHint(result)
+                                    )
+                                } else {
+                                    LoginFailDialog(
+                                        title = "登录失败",
+                                        body = failHint(result)
+                                    )
+                                }
                             }
                         } catch (e: Exception) {
                             addLog("❌ 异常: ${e.javaClass.simpleName}: ${e.message}")
                             AppLog.e("NativeLogin", "登录异常", e)
+                            // 异常也算一次失败：同样停 10 秒，避免手快一直戳
+                            cooldown = LOGIN_COOLDOWN_SECONDS
+                            failDialog = LoginFailDialog(
+                                title = "登录出错",
+                                body = "请求过程中出错：${e.javaClass.simpleName}\n\n" +
+                                        "已暂停登录 $LOGIN_COOLDOWN_SECONDS 秒。\n" +
+                                        "连着校园网的话，请先在浏览器完成上网认证；" +
+                                        "挂了 VPN/代理请先关闭。"
+                            )
                         } finally {
                             loading = false
                         }
                     }
                 },
-                enabled = !loading && !success,
+                enabled = !loading && !success && cooldown == 0,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 if (loading) {
@@ -528,6 +574,9 @@ fun NativeLoginScreen(
                     )
                     Spacer(Modifier.width(8.dp))
                     Text("登录中…")
+                } else if (cooldown > 0) {
+                    // 冷却期间按钮不可点，把剩余秒数直接写在按钮上
+                    Text("请先核对信息（${cooldown}s）")
                 } else {
                     Text("登录")
                 }
@@ -573,5 +622,69 @@ fun NativeLoginScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
+    }
+
+    // 失败弹窗。按钮那边已经在倒计时锁着，这里讲清「为什么失败、下一步核对什么」，
+    // 而不是让人对着日志里一行 ❌ 猜
+    failDialog?.let { dialog ->
+        AlertDialog(
+            onDismissRequest = { failDialog = null },
+            title = { Text(dialog.title) },
+            text = {
+                Text(
+                    text = dialog.body,
+                    fontSize = 13.sp,
+                    lineHeight = 20.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { failDialog = null }) { Text("知道了") }
+            }
+        )
+    }
+}
+
+/** 一次登录失败后强制冷却的秒数 */
+private const val LOGIN_COOLDOWN_SECONDS = 10
+
+/** 失败弹窗的内容 */
+private data class LoginFailDialog(val title: String, val body: String)
+
+/**
+ * 普通失败的提示：先说服务端给了什么，再列出该核对的三件事。
+ *
+ * 刻意把「会累积错误次数」写出来 —— 很多人不知道连点会触发学校侧的临时锁定，
+ * 以为只是自己手气不好。
+ */
+private fun failHint(result: LoginResult): String = buildString {
+    appendLine(result.friendlyMessage)
+    appendLine()
+    appendLine("已暂停登录 $LOGIN_COOLDOWN_SECONDS 秒，请先核对：")
+    appendLine("· 学号是不是本人的（不是工号，也不是手机号）")
+    appendLine("· 密码有没有多余空格、大小写是否对")
+    appendLine("· 连着校园网的话，先在浏览器完成上网认证")
+    appendLine()
+    append("连续输错会累积到学校侧的错误次数里，多了会被临时锁定，别急着连点。")
+}
+
+/**
+ * 「被锁定」的提示：把责任归属讲明白（是学校锁的），并给出可执行的下一步。
+ *
+ * 关键是那句「先停手」—— 锁定期间每一次重试都可能让计时重新开始。
+ */
+private fun lockedHint(result: LoginResult): String {
+    val reason = result.message.ifBlank { "账号被锁定" }
+    return buildString {
+        appendLine("学校统一身份认证返回：$reason")
+        appendLine()
+        appendLine("这是学校侧的风控，不是本 App 的判断：同一账号连续输错密码会触发临时锁定。")
+        appendLine()
+        appendLine("现在该做的：")
+        appendLine("1. 先停手，通常 15–30 分钟自动解除")
+        appendLine("2. 用手机浏览器打开学校统一身份认证，确认账号到底能不能登")
+        appendLine("3. 浏览器能登、只有这里不行，再回来反馈")
+        appendLine()
+        append("锁定期间重试无效，反而可能让计时重新开始。")
     }
 }

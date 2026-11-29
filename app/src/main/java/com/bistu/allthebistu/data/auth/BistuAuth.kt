@@ -862,6 +862,18 @@ data class LoginResult(
     val isSessionIssue: Boolean
         get() = code == BistuAuth.CODE_FLOWKEY_MISSING || code == BistuAuth.CODE_NO_TGC
 
+    /**
+     * 账号被学校统一身份认证**临时锁定**了。
+     *
+     * 学校侧策略是「同一账号连续失败 N 次 → 临时锁定 M 分钟」，但**没有公开错误码**，
+     * 只能按返回文案认（实测收到过「短期锁定中」）。同义写法一并算进来。
+     *
+     * 为什么必须单独识别：锁定期间重试是纯伤害 —— 很多 CAS 实现里每次失败会把
+     * 计时重新开始，越试锁得越久。认出来之后界面才能强制停手并说清原因。
+     */
+    val isLocked: Boolean
+        get() = LOCK_MESSAGE_HINTS.any { message.contains(it) }
+
     /** 给用户看的文案：服务端的 msg 有时太技术化，甚至为空 */
     val friendlyMessage: String
         get() = when (code) {
@@ -885,6 +897,16 @@ data class LoginResult(
 }
 
 class AuthException(message: String) : Exception(message)
+
+/**
+ * 服务端「账号被临时锁定」的文案特征。
+ *
+ * 学校这套 SSO 没给出锁定的错误码，返回的 `msg` 就是中文原话（实测「短期锁定中」），
+ * 所以只能按文案认。这里刻意只收**语义明确**的词，不放「稍后再试」「繁忙」这类
+ * 通用措辞 —— 那些多半是服务端临时故障，误判成锁定反而会让人白等半小时。
+ */
+private val LOCK_MESSAGE_HINTS = listOf("锁定", "冻结", "错误次数过多", "禁止登录")
+
 
 /**
  * 登录态**真的**失效了（HTTP 401/403，或接口直接返回了 SSO 登录页）。

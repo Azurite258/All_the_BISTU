@@ -31,6 +31,9 @@ object ReminderNotifier {
     /** 自定义日程用单独的渠道：设置页里可以把「日程提醒」单独静音，不影响上课提醒 */
     const val CHANNEL_ID_EVENT = "event_reminder"
 
+    /** 作业截止提醒也单独一个渠道：作业和学习通绑在一起，想整体静音就静这条 */
+    const val CHANNEL_ID_WORK = "work_reminder"
+
     private const val CHANNEL_NAME = "上课提醒"
     private const val CHANNEL_DESC = "上课前的提前提醒，时间由「我的 → 课程提醒」决定"
 
@@ -45,6 +48,21 @@ object ReminderNotifier {
                     NotificationManager.IMPORTANCE_HIGH
                 ).apply {
                     description = "自定义日程开始前的提醒，提前量跟「课程提醒」一致"
+                    enableVibration(true)
+                    setShowBadge(true)
+                    lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+                }
+            )
+        }
+        if (manager.getNotificationChannel(CHANNEL_ID_WORK) == null) {
+            manager.createNotificationChannel(
+                NotificationChannel(
+                    CHANNEL_ID_WORK,
+                    "作业截止提醒",
+                    // HIGH：作业容易一忘就忘到截止后，需要打断一下
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "超星作业截止前的提醒，提前 6 小时"
                     enableVibration(true)
                     setShowBadge(true)
                     lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
@@ -173,6 +191,51 @@ object ReminderNotifier {
     }
 
     fun notificationIdOf(plan: ReminderPlan): Int = plan.requestCode
+
+    /**
+     * 发一条作业截止提醒。
+     *
+     * 正文要给全「哪门课、叫什么、几点交」——通知栏只看得到一行，
+     * 少一样用户就得点进去确认，那就失去提醒的意义了。
+     */
+    fun showWork(
+        context: Context,
+        courseName: String,
+        title: String,
+        dueAt: Long,
+        advanceHours: Int,
+        notificationId: Int
+    ) {
+        ensureChannel(context)
+
+        val dueText = SimpleDateFormat("M月d日 HH:mm", Locale.CHINA).format(Date(dueAt))
+        val hoursLeft = ((dueAt - System.currentTimeMillis()) / 3_600_000L).coerceAtLeast(0L)
+        val course = courseName.ifBlank { "学习通" }
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID_WORK)
+            .setSmallIcon(R.drawable.ic_notification_course)
+            .setContentTitle("作业还有 $hoursLeft 小时截止")
+            .setContentText("$course · ${title.ifBlank { "有一份作业没交" }}")
+            .setSubText("$dueText 截止")
+            .setStyle(
+                NotificationCompat.BigTextStyle().bigText(
+                    "$course · ${title.ifBlank { "有一份作业没交" }}" +
+                        "\n$dueText 截止（提前 $advanceHours 小时提醒）"
+                )
+            )
+            .setWhen(System.currentTimeMillis())
+            .setShowWhen(true)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setAutoCancel(true)
+            .setContentIntent(openAppIntent(context, notificationId))
+            .build()
+
+        runCatching {
+            NotificationManagerCompat.from(context).notify(notificationId, notification)
+        }
+    }
 
     private fun openAppIntent(context: Context, notificationId: Int): PendingIntent {
         val intent = Intent(context, MainActivity::class.java).apply {

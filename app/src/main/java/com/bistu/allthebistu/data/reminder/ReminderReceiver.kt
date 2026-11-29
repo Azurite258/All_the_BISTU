@@ -25,6 +25,11 @@ class ReminderReceiver : BroadcastReceiver() {
             onEventAlarm(context, intent)
             return
         }
+        // 作业截止提醒：第三条线，数据源是超星同步缓存
+        if (intent.action == WorkReminderScheduler.ACTION_WORK_REMINDER) {
+            onWorkAlarm(context, intent)
+            return
+        }
         if (intent.action != CourseReminderScheduler.ACTION_COURSE_REMINDER) return
 
         val plan = intent.toPlan() ?: run {
@@ -94,8 +99,49 @@ class ReminderReceiver : BroadcastReceiver() {
         }
     }
 
-    private fun Intent.toPlan(): ReminderPlan? {
-        val name = getStringExtra(CourseReminderScheduler.EXTRA_NAME) ?: return null
+    /**
+     * 作业截止闹钟：发通知，然后把作业提醒重排一遍。
+     *
+     * 重排不是走过场：这条作业可能已经被交了，也可能同步到了新的作业；
+     * 重排会按最新缓存重新算，已交的自然就不排了。
+     */
+    private fun onWorkAlarm(context: Context, intent: Intent) {
+        val course = intent.getStringExtra(WorkReminderScheduler.EXTRA_COURSE).orEmpty()
+        val title = intent.getStringExtra(WorkReminderScheduler.EXTRA_TITLE).orEmpty()
+        val due = intent.getLongExtra(WorkReminderScheduler.EXTRA_DUE, 0L)
+        if (due <= 0L) {
+            AppLog.w(TAG, "作业闹钟缺少截止时间，忽略")
+            return
+        }
+        val advance = intent.getIntExtra(
+            WorkReminderScheduler.EXTRA_ADVANCE_HOURS,
+            WorkReminderScheduler.ADVANCE_HOURS
+        )
+        ReminderNotifier.showWork(
+            context = context,
+            courseName = course,
+            title = title,
+            dueAt = due,
+            advanceHours = advance,
+            // 课程+标题+截止时刻：同一份作业重排后仍覆盖同一条通知，不会堆一串
+            notificationId = (course + title + due).hashCode()
+        )
+        AppLog.i(TAG, "作业提醒触发：$course · $title")
+
+        val pending = goAsync()
+        val app = context.applicationContext
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            try {
+                WorkReminderScheduler.reschedule(app)
+            } catch (t: Throwable) {
+                AppLog.w(TAG, "作业响铃后重排失败: ${t.javaClass.simpleName}: ${t.message}")
+            } finally {
+                pending.finish()
+            }
+        }
+    }
+
+    private fun Intent.toPlan(): ReminderPlan? {        val name = getStringExtra(CourseReminderScheduler.EXTRA_NAME) ?: return null
         val start = getLongExtra(CourseReminderScheduler.EXTRA_START, 0L)
         if (start <= 0L) return null
 

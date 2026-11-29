@@ -47,9 +47,14 @@ import com.bistu.allthebistu.data.reminder.CourseCalendarSync
 import com.bistu.allthebistu.data.reminder.CourseReminderScheduler
 import com.bistu.allthebistu.data.reminder.EventReminderScheduler
 import com.bistu.allthebistu.data.reminder.ReminderPlanner
+import com.bistu.allthebistu.data.reminder.WorkReminderScheduler
 import com.bistu.allthebistu.data.textbook.Textbook
 import com.bistu.allthebistu.data.textbook.TextbookImporter
 import com.bistu.allthebistu.data.textbook.TextbookStore
+import com.bistu.allthebistu.data.chaoxing.ChaoxingApi
+import com.bistu.allthebistu.data.chaoxing.ChaoxingSession
+import com.bistu.allthebistu.data.chaoxing.ChaoxingStore
+import com.bistu.allthebistu.data.chaoxing.SyncReport
 import com.bistu.allthebistu.ui.LifeScreen
 import com.bistu.allthebistu.ui.ai.AiPlanScreen
 import com.bistu.allthebistu.ui.ai.ApiKeySheet
@@ -57,6 +62,9 @@ import com.bistu.allthebistu.ui.event.EventEditorSheet
 import com.bistu.allthebistu.ui.profile.ProfileScreen
 import com.bistu.allthebistu.ui.reminder.ReminderSettingsSheet
 import com.bistu.allthebistu.ui.study.StudyScreen
+import com.bistu.allthebistu.ui.chaoxing.ChaoxingLoginActivity
+import com.bistu.allthebistu.ui.chaoxing.ChaoxingWebActivity
+import com.bistu.allthebistu.ui.chaoxing.ChaoxingWorksScreen
 import com.bistu.allthebistu.ui.textbook.TextbookLibraryScreen
 import com.bistu.allthebistu.ui.textbook.TextbookReaderScreen
 import com.bistu.allthebistu.ui.login.AuthHolder
@@ -77,7 +85,9 @@ import com.bistu.allthebistu.ui.theme.WallpaperBackdrop
 import com.bistu.allthebistu.ui.schedule.TERM_START_DATE as TERM_START_OF_TERM
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
@@ -186,6 +196,42 @@ private fun AppRoot(
     var importingName by remember { mutableStateOf("") }
     var importDone by remember { mutableStateOf(0) }
     var importTotal by remember { mutableStateOf(0) }
+
+    // ── 超星学习通：登录态 + 同步结果（入口只有学习页那张卡，没有中间页）──
+    val chaoxingSession = remember { ChaoxingSession(context) }
+    val chaoxingLoggedIn by chaoxingSession.loggedIn.collectAsState()
+    // 考试页解析不动时存一份原文到 files/ChaoxingDumps/，下次联调直接看，不用重新抓包
+    val chaoxingApi = remember {
+        ChaoxingApi(
+            session = chaoxingSession,
+            dumpHtml = { name, html ->
+                runCatching {
+                    val dir = File(context.filesDir, "ChaoxingDumps").apply { mkdirs() }
+                    File(dir, "$name.html").writeText(html)
+                }
+            }
+        )
+    }
+    val chaoxingStore = remember { ChaoxingStore(context) }
+    // 登录是点卡片触发的 → 登录页一返回就自动同步，不用再点一次
+    var awaitingChaoxingLogin by remember { mutableStateOf(false) }
+    var chaoxingSyncing by remember { mutableStateOf(false) }
+    var chaoxingExamSyncing by remember { mutableStateOf(false) }
+    var chaoxingProgress by remember { mutableStateOf("") }
+    var chaoxingReport by remember { mutableStateOf<SyncReport?>(null) }
+    // 作业/考试清单二级页
+    var showWorks by rememberSaveable { mutableStateOf(false) }
+
+    // 先把上次同步结果顶上去：进程被系统回收、手机重启之后，
+    // 卡片不该退回「—」再让人干等二三十秒
+    LaunchedEffect(Unit) {
+        if (chaoxingReport == null) {
+            chaoxingReport = withContext(Dispatchers.IO) { chaoxingStore.load() }
+        }
+        // 启动时补一次作业提醒重排：AlarmManager 里的闹钟不跨进程死亡存活，
+        // 上次排的也可能已经过期（作业交了 / 时间过了）
+        WorkReminderScheduler.rescheduleAsync(context)
+    }
     var editorOpen by remember { mutableStateOf(false) }
     var editingEvent by remember { mutableStateOf<UserEvent?>(null) }
     // API Key 设置抽屉：AI 学习计划页和「我的」页两处入口共用一个
@@ -267,6 +313,101 @@ private fun AppRoot(
         }
     }
 
+    /**
+     * 触发一次超星同步（诊断用）。
+     *
+     * 同步是串行 + 限速的，一门课几百毫秒，十几门课要十几秒——
+     * 所以丢到协程里跑，界面上显示进度，绝不阻塞主线程。
+     */
+    fun syncChaoxing() {
+        if (chaoxingSyncing) return
+        scope.launch {
+            chaoxingSyncing = true
+            chaoxingProgress = "准备中…"
+            val previousExams = chaoxingReport?.exams.orEmpty()
+            val fresh = runCatching {
+                chaoxingApi.syncAll { text -> chaoxingProgress = text }
+            }.getOrElse { e ->
+                SyncReport(
+                    startedAt = System.currentTimeMillis(),
+                    finishedAt = System.currentTimeMillis(),
+                    fatal = "同步崩了：${e.message}"
+                )
+            }
+            chaoxingProgress = ""
+            chaoxingSyncing = false
+
+            if (fresh.fatal != null) {
+                // Cookie 过期 / 网络挂了：**不要**拿一份空报告把缓存里 50 条作业冲掉。
+                // 保留上次结果 + Toast 说明，比让用户看着一片「—」重登一次更友好。
+                toast(context, fresh.fatal)
+                return@launch
+            }
+
+            // 考试是单独一趟拉的，刷新作业时别把它清了
+            val merged = if (fresh.exams.isEmpty() && previousExams.isNotEmpty()) {
+                fresh.copy(exams = previousExams, examError = chaoxingReport?.examError)
+            } else {
+                fresh
+            }
+            chaoxingReport = merged
+            withContext(Dispatchers.IO) { chaoxingStore.save(merged) }
+            // 作业表变了 → 提醒跟着重排（交掉的会自动剔除）
+            WorkReminderScheduler.rescheduleAsync(context)
+        }
+    }
+
+    /**
+     * 单独拉一次考试。
+     *
+     * 不并进 [syncChaoxing]：每门课多一个请求，22 门就是 +10 秒，
+     * 而考试一周看一次都嫌多。
+     */
+    fun syncChaoxingExams() {
+        if (chaoxingExamSyncing) return
+        // 没有课程列表就没法逐门课查考试 —— 空手查会把 22 个请求全打到空气里
+        val base = chaoxingReport ?: run {
+            toast(context, "先同步一次作业，拿到课程列表再查考试")
+            return
+        }
+        val courses = base.courses.map { it.course }
+        if (courses.isEmpty()) {
+            toast(context, "课程列表是空的，先同步一次作业")
+            return
+        }
+        scope.launch {
+            chaoxingExamSyncing = true
+            chaoxingProgress = "准备查考试…"
+            val result = runCatching {
+                chaoxingApi.fetchExamsFor(courses) { text -> chaoxingProgress = text }
+            }
+            chaoxingProgress = ""
+            chaoxingExamSyncing = false
+
+            result.fold(
+                onSuccess = { list ->
+                    val merged = (chaoxingReport ?: base).copy(
+                        exams = list,
+                        examError = if (list.isEmpty()) "没查到考试安排（也可能是接口结构变了）" else null
+                    )
+                    chaoxingReport = merged
+                    withContext(Dispatchers.IO) { chaoxingStore.save(merged) }
+                    toast(context, if (list.isEmpty()) "没查到考试" else "查到 ${list.size} 场考试")
+                },
+                onFailure = { toast(context, "考试没拉下来：${it.message}") }
+            )
+        }
+    }
+
+    // 登录页返回、登录态翻转 → 立刻同步一次。
+    // 只在「本次是点卡片去登录的」时候触发，避免每次打开 App 都自动打一遍网络。
+    LaunchedEffect(chaoxingLoggedIn) {
+        if (awaitingChaoxingLogin && chaoxingLoggedIn) {
+            awaitingChaoxingLogin = false
+            syncChaoxing()
+        }
+    }
+
     // AuthHolder.isLoggedIn 是 Compose 状态：从登录页返回后这里能立刻观察到变化
     val authLoggedIn = AuthHolder.isLoggedIn
     LaunchedEffect(authLoggedIn) { viewModel.onAuthChanged(authLoggedIn) }
@@ -321,9 +462,9 @@ private fun AppRoot(
 
     Box(modifier = Modifier.fillMaxSize()) {
 
-        // AI 计划二级页 / 教材库 / 阅读器打开时**不渲染**底下这套：玻璃风格的页面背景是透明的
+        // AI 计划二级页 / 教材库 / 阅读器 / 超星清单打开时**不渲染**底下这套：玻璃风格的页面背景是透明的
         // （靠根部的 StyleGlow 铺色），留着底下那层就会两层糊在一起
-        if (!showAiPlan && !showTextbooks && readingTextbook == null) {
+        if (!showAiPlan && !showTextbooks && !showWorks && readingTextbook == null) {
 
         CompositionLocalProvider(LocalUiMetrics provides contentMetrics) {
             when (currentTab) {
@@ -353,7 +494,6 @@ private fun AppRoot(
                     uiState = uiState,
                     colorScheme = settings.colorScheme,
                     isDark = isDark,
-                    report = uiState.studyReport,
                     events = events,
                     onEventClick = { event ->
                         editingEvent = event
@@ -361,7 +501,27 @@ private fun AppRoot(
                     },
                     onOpenAiPlan = { showAiPlan = true },
                     onOpenTextbooks = { showTextbooks = true },
-                    textbookCount = textbooks.size
+                    textbookCount = textbooks.size,
+                    onOpenChaoxing = {
+                        // 没有中间页：没登录就直接进网页登录，登录过就直接同步。
+                        // 上次同步整体失败（Cookie 过期等）也算没登录——否则点了只会再失败一次。
+                        val needLogin = !chaoxingLoggedIn || chaoxingReport?.fatal != null
+                        if (needLogin) {
+                            awaitingChaoxingLogin = true
+                            ChaoxingLoginActivity.start(context)
+                        } else {
+                            syncChaoxing()
+                        }
+                    },
+                    onReloginChaoxing = {
+                        awaitingChaoxingLogin = true
+                        ChaoxingLoginActivity.start(context)
+                    },
+                    onOpenWorks = { showWorks = true },
+                    chaoxingLoggedIn = chaoxingLoggedIn,
+                    chaoxingSyncing = chaoxingSyncing,
+                    chaoxingProgress = chaoxingProgress,
+                    chaoxingReport = chaoxingReport
                 )
 
                 MainTab.LIFE -> LifeScreen()
@@ -440,6 +600,33 @@ private fun AppRoot(
                 onOpenSettings = { showApiKeySheet = true },
                 onBack = { showAiPlan = false },
                 onSavePlan = { drafts -> savePlan(drafts) }
+            )
+        }
+
+        // ── 超星作业 / 考试清单（全屏，盖住学习页）──
+        if (showWorks) {
+            ChaoxingWorksScreen(
+                report = chaoxingReport,
+                loggedIn = chaoxingLoggedIn,
+                syncing = chaoxingSyncing,
+                syncProgress = chaoxingProgress,
+                examSyncing = chaoxingExamSyncing,
+                onBack = { showWorks = false },
+                onSync = { syncChaoxing() },
+                onSyncExams = { syncChaoxingExams() },
+                onOpenWork = { work ->
+                    val url = ChaoxingWebActivity.normalizeUrl(work.detailUrl)
+                    if (url == null) {
+                        toast(context, "这条作业没有详情链接")
+                    } else {
+                        ChaoxingWebActivity.start(context, url, work.title)
+                    }
+                },
+                onOpenExam = { exam ->
+                    val url = ChaoxingWebActivity.normalizeUrl(exam.url)
+                    if (url == null) toast(context, "这场考试没有入口链接（接口里没给）")
+                    else ChaoxingWebActivity.start(context, url, exam.title)
+                }
             )
         }
 

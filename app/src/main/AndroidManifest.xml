@@ -109,6 +109,21 @@
             android:label="Cookie验证"
             android:theme="@style/Theme.Study1" />
 
+        <!-- 超星学习通登录：内嵌 WebView，用户自己登录，App 只负责抓 Cookie -->
+        <activity
+            android:name=".ui.chaoxing.ChaoxingLoginActivity"
+            android:exported="false"
+            android:label="登录超星学习通"
+            android:theme="@style/Theme.Study1" />
+
+        <!-- 作业详情 / 考试入口：同一个 WebView（共享 Cookie），不丢给系统浏览器 -->
+        <activity
+            android:name=".ui.chaoxing.ChaoxingWebActivity"
+            android:exported="false"
+            android:label="学习通"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:theme="@style/Theme.Study1" />
+
         <!-- 课程提醒铃声：AlarmManager 只负责叫醒，发通知和「响完立刻排下一批」在这里 -->
         <receiver
             android:name=".data.reminder.ReminderReceiver"

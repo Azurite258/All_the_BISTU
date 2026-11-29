@@ -15,8 +15,8 @@ android {
         applicationId = "com.bistu.allthebistu"
         minSdk = 33
         targetSdk = 37
-        versionCode = 57
-        versionName = "beta-0.22"
+        versionCode = 58
+        versionName = "alpha-0.23"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -57,6 +57,8 @@ dependencies {
 
     // 网络请求（用 Cookie 调教务系统接口）
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // 超星学习通只有网页端接口，作业/课程都是 HTML，用 jsoup 解析比正则稳
+    implementation("org.jsoup:jsoup:1.18.2")
     implementation("androidx.webkit:webkit:1.12.1")
 
     // SM2 国密加密（学校登录用）
