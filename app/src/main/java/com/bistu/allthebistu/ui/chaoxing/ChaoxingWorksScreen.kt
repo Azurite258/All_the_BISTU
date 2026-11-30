@@ -460,14 +460,19 @@ private fun NoticesList(
         notices.sortedWith(compareByDescending<NoticeItem> { it.unread }
             .thenByDescending { it.publishedAt })
     }
-    // 用 index 而不是 notice.id 做展开标识：真实报文里 id 可能为空或重复，
-    // 用 id 会导致「点一条全展开」或 Compose key 冲突崩溃。排序结果按 (unread, time) 稳定，
-    // 同一批数据里 index 是可复现的
-    var expandedIndex by rememberSaveable { mutableStateOf(-1) }
+    // 展开标识用「稳定身份」而不是排序下标：同步后新通知插到前面，下标会指向另一条通知，
+    // 出现「展开 A 却展开了新来的 N」。id 可能为空或重复，所以缺失时退化成内容指纹；
+    // 列表 key 仍用 index，保证重复 id 也不会产生重复 key 崩溃
+    var expandedKey by rememberSaveable { mutableStateOf("") }
 
     if (sorted.isEmpty()) {
         HintCard(
-            title = if (syncing) "正在读通知…" else if (!loggedIn) "还没登录学习通" else "没有通知",
+            title = when {
+                syncing -> "正在读通知…"
+                !loggedIn -> "还没登录学习通"
+                error != null -> "通知没拉下来"
+                else -> "没有通知"
+            },
             body = error ?: if (!loggedIn) "登录学习通后，同步时会一起把通知读进来" else "点右上角「同步」拉一次",
             onClick = if (syncing || !loggedIn) null else onSync
         )
@@ -483,15 +488,31 @@ private fun NoticesList(
         ),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        itemsIndexed(sorted, key = { index, _ -> "notice#$index" }) { index, notice ->
-            val expanded = expandedIndex == index
+        // 有缓存但本次没拉到 / 只拉到一部分时，列表照常展示，但必须让用户知道
+        // 看到的可能不是最新数据（以前只有空列表才显示 error）
+        if (error != null) {
+            item(key = "notice-error") {
+                Text(
+                    text = error,
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp,
+                    color = colors.error,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .styleCard()
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                )
+            }
+        }
+        itemsIndexed(sorted, key = { index, _ -> "notice#$index" }) { _, notice ->
+            val expanded = expandedKey.isNotEmpty() && expandedKey == notice.stableKey()
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .styleCard()
                     .clickable {
                         if (notice.url != null) onOpenNotice(notice)
-                        else expandedIndex = if (expanded) -1 else index
+                        else expandedKey = if (expanded) "" else notice.stableKey()
                     }
                     .padding(horizontal = 14.dp, vertical = 12.dp)
             ) {
@@ -552,6 +573,19 @@ private fun NoticesList(
         }
     }
 }
+
+/**
+ * 通知的稳定身份：优先用接口 id；id 缺失时退化为「标题 + 发送人 + 发布时间」指纹。
+ *
+ * 不能用排序下标：同步后列表顺序会变，同一个下标可能指向另一条通知。
+ * 指纹理论上可能撞（两条内容完全相同的通知），但最坏只是同时展开，不会崩溃。
+ */
+private fun NoticeItem.stableKey(): String =
+    if (id.isNotBlank()) {
+        "id:$id"
+    } else {
+        "c:${title.hashCode()}:${sender.hashCode()}:$publishedAt"
+    }
 
 // ────────────────────────────── 考试 ──────────────────────────────
 

@@ -211,34 +211,46 @@ class ChaoxingApi(
     // ────────────────────────────── 通知 ──────────────────────────────
 
     /**
-     * 学习通信箱（超星「通知中心」）的未读条数。
+     * 学习通信箱（超星「通知中心」）的通知列表。
      *
      * 没有单独的「未读数」接口，只能翻列表自己数：按时间倒序，未读通常聚在最新几页，
      * 所以翻到某页一条未读都没有就停，最多 [MAX_NOTICE_PAGES] 页，别把限速额度耗在这上面。
      *
-     * @return 未读数；拿不到返回 null（界面显示「—」），**不抛异常**——
-     *         通知拉失败不该把整次同步判成失败。
+     * @return 条目列表；第一页就拿不到返回 null（界面显示「—」），**不抛异常**——
+     *         通知拉失败不该把整次同步判成失败。只拿到部分页时仍返回已有条目，
+     *         完整性由 [fetchNoticeResult] 单独标记，**不要用这个入口判断是否完整**。
      */
-    suspend fun fetchNotices(): List<NoticeItem>? = withContext(Dispatchers.IO) {
-        var all = ArrayList<NoticeItem>()
+    suspend fun fetchNotices(): List<NoticeItem>? = fetchNoticeResult()?.items
+
+    /**
+     * 带完整性标记的抓取，供 [syncAll] 决定能否覆盖上次缓存。
+     *
+     * 部分成功 ≠ 成功：第一页拿到了、第二页挂了，列表仍可展示，
+     * 但这份结果不是完整快照，不能直接冲掉上次更完整的缓存。
+     */
+    private suspend fun fetchNoticeResult(): NoticeFetch? = withContext(Dispatchers.IO) {
+        val all = ArrayList<NoticeItem>()
         var unread = 0
         var cursor = ""
+        var complete = true
         for (page in 0 until MAX_NOTICE_PAGES) {
             if (page > 0) delay(REQUEST_GAP_MS)
             val body = getNoticePage(cursor)
             if (body == null) {
-                // 第一页就失败 → 整体算没拿到；后续页失败 → 用已经拿到的
+                // 第一页就失败 → 整体算没拿到；后续页失败 → 用已经拿到的，但标记不完整
                 if (page == 0) return@withContext null
+                complete = false
                 break
             }
             val parsed = ChaoxingParsers.parseNoticePage(body)
             if (parsed == null) {
                 if (page == 0) return@withContext null
+                complete = false
                 break
             }
             all.addAll(parsed.items)
             unread += parsed.unread
-            // 空页、没有未读、游标没往前走 —— 三种都没必要再翻。
+            // 空页 / 没有未读 / 游标没往前走 —— 没有下一页可翻，属于正常结束。
             // 注意：这本来是「数未读数」的提前退出条件；现在要列表了，
             // 遇到一整页已读就停会把更早的通知藏掉。但代价是多翻两页、多两秒，
             // 而未读通常都在最新几页 —— 列表页够用了，保持原策略
@@ -246,9 +258,19 @@ class ChaoxingApi(
             if (parsed.lastGetId.isBlank() || parsed.lastGetId == cursor) break
             cursor = parsed.lastGetId
         }
-        note("通知：未读 $unread 条 / 共翻 ${all.size} 条")
-        all
+        note(
+            "通知：未读 $unread 条 / 共翻 ${all.size} 条" +
+                if (complete) "" else "（后续页失败，结果不完整）"
+        )
+        NoticeFetch(all, unread, complete)
     }
+
+    /** [fetchNoticeResult] 的结果：条目 + 未读数 + 是否完整翻完 */
+    private data class NoticeFetch(
+        val items: List<NoticeItem>,
+        val unread: Int,
+        val complete: Boolean
+    )
 
     /** 通知列表的一页 JSON；GET 接口不认就换 PC 站的 POST 表单 */
     private suspend fun getNoticePage(cursor: String): String? {
@@ -385,7 +407,7 @@ class ChaoxingApi(
         // 通知和作业互不依赖：通知失败只是少一个数字，不能连累已经抓到的作业
         progress("正在读取未读通知…")
         delay(REQUEST_GAP_MS)
-        val notices = runCatching { fetchNotices() }
+        val noticeFetch = runCatching { fetchNoticeResult() }
             .onFailure { note("通知拉取异常：${it.message}") }
             .getOrNull()
 
@@ -393,9 +415,10 @@ class ChaoxingApi(
             started, System.currentTimeMillis(),
             courses = results,
             log = trace.toList(),
-            unreadNotices = notices?.count { it.unread },
-            notices = notices.orEmpty(),
-            noticeError = if (notices == null) "通知没拉下来" else null
+            unreadNotices = noticeFetch?.unread,
+            notices = noticeFetch?.items.orEmpty(),
+            noticeError = if (noticeFetch == null) "通知没拉下来" else null,
+            noticeIncomplete = noticeFetch?.complete == false
         )
     }
 

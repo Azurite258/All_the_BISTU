@@ -51,20 +51,33 @@ object AppIconManager {
      * 算「生效」。切换过之后系统会记住显式值（目标 ENABLED、其余 DISABLED），正常命中即可。
      */
     fun current(context: Context): Icon {
+        // 多入口同时生效属于异常态，界面只能显示一个：按枚举顺序取第一个，
+        // 具体异常由 isHealthy() 报告，交给界面决定是否允许用户重新点一次修复
+        return Icon.entries.firstOrNull { isEffectivelyEnabled(context, it) } ?: Icon.DEFAULT
+    }
+
+    /**
+     * 当前是否「恰好一个入口生效」。
+     *
+     * 与 [current] 分开是因为 `Icon` 表达不了「没有入口 / 多个入口」：
+     * 全部被禁用时 [current] 会兜底显示经典，界面若只比较图标值，就会认为
+     * 「已经是经典了」而跳过修复。这个函数给调用方一个显式的异常判据。
+     */
+    fun isHealthy(context: Context): Boolean =
+        Icon.entries.count { isEffectivelyEnabled(context, it) } == 1
+
+    /** 系统状态换算成「实际是否生效」：未显式设置时以 Manifest 为准（只有 DEFAULT 是 enabled） */
+    private fun isEffectivelyEnabled(context: Context, icon: Icon): Boolean {
+        val state = componentState(context, icon)
+        return state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED ||
+            (state == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT && icon == Icon.DEFAULT)
+    }
+
+    private fun componentState(context: Context, icon: Icon): Int {
         val pm = context.packageManager
-        for (icon in Icon.entries) {
-            val cn = ComponentName(context.packageName, context.packageName + icon.aliasName)
-            val state = runCatching { pm.getComponentEnabledSetting(cn) }
-                .getOrDefault(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
-            when {
-                state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED -> return icon
-                // 首装：没显式设过 + Manifest 里默认启用 = 当前就是经典图标
-                state == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT && icon == Icon.DEFAULT -> return Icon.DEFAULT
-            }
-        }
-        // 异常态：所有 alias 都被禁掉了（不该发生）。只在内存里兜底显示经典，
-        // 不在这里写系统 —— 真要修复交给 apply()，由用户主动触发
-        return Icon.DEFAULT
+        val cn = ComponentName(context.packageName, context.packageName + icon.aliasName)
+        return runCatching { pm.getComponentEnabledSetting(cn) }
+            .getOrDefault(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
     }
 
     /**
@@ -74,10 +87,16 @@ object AppIconManager {
      * 反过来的话，中间会有一瞬间桌面一个 launcher 都没有，部分桌面会趁机把
      * 图标从桌面上删掉（表现为「切换后图标消失，得重新从抽屉拖出来」）。
      *
-     * @return true 成功；false 系统拒绝了（极少数定制 ROM）
+     * 失败处理同样是「先保入口、再谈切换」：
+     *  - 目标启用失败 → 立刻返回，**不动**当前入口；
+     *  - 其余入口禁用失败 → 把全部 alias 恢复到切换前的状态再返回 false，
+     *    避免留下「两个图标」或「一个都没有」的半成品状态。
+     *
+     * @return true 成功且最终恰好一个入口生效；false 系统拒绝，已尽量回滚
      */
     fun apply(context: Context, icon: Icon): Boolean {
-        val ok = runCatching { enableOnly(context, icon) }
+        val previous = Icon.entries.filter { isEffectivelyEnabled(context, it) }
+        val ok = runCatching { enableOnly(context, icon, previous) }
             .onFailure { AppLog.w(TAG, "切换图标失败: ${it.message}") }
             .getOrDefault(false)
         if (!ok) return false
@@ -85,32 +104,57 @@ object AppIconManager {
         return true
     }
 
-    /** 返回是否至少成功启用了目标 alias（其余 disable 失败不影响主流程） */
-    private fun enableOnly(context: Context, target: Icon): Boolean {
-        val pm = context.packageManager
-        val cn = ComponentName(context.packageName, context.packageName + target.aliasName)
-        var enabledOk = false
-        runCatching {
-            pm.setComponentEnabledSetting(
-                cn,
-                PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
-                PackageManager.DONT_KILL_APP
-            )
-            enabledOk = true
-        }.onFailure { AppLog.w(TAG, "启用 ${target.aliasName} 失败: ${it.message}") }
+    /**
+     * @return 是否切换成功（目标已启用，且最终恰好一个入口生效）
+     */
+    private fun enableOnly(context: Context, target: Icon, previous: List<Icon>): Boolean {
+        // ① 先启用目标。失败就退出，绝不继续禁用旧入口 ——
+        //    否则会出现「目标没起来、旧入口又被关掉」= 桌面一个图标都没有
+        if (!setState(context, target, PackageManager.COMPONENT_ENABLED_STATE_ENABLED)) {
+            AppLog.w(TAG, "启用 ${target.aliasName} 失败，保留原入口")
+            return false
+        }
 
-        // 再关掉其余的。DONT_KILL_APP：切桌面图标不该把用户正在用的 App 杀掉
+        // ② 再关掉其余的。DONT_KILL_APP：切桌面图标不该把用户正在用的 App 杀掉
         for (icon in Icon.entries) {
             if (icon == target) continue
-            val other = ComponentName(context.packageName, context.packageName + icon.aliasName)
-            runCatching {
-                pm.setComponentEnabledSetting(
-                    other,
-                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-                    PackageManager.DONT_KILL_APP
-                )
-            }.onFailure { AppLog.w(TAG, "禁用 ${icon.aliasName} 失败: ${it.message}") }
+            if (!setState(context, icon, PackageManager.COMPONENT_ENABLED_STATE_DISABLED)) {
+                AppLog.w(TAG, "禁用 ${icon.aliasName} 失败，回滚到切换前状态")
+                restore(context, previous)
+                return false
+            }
         }
-        return enabledOk
+
+        // ③ 以系统最终状态为准再核验一次：部分 ROM 会静默忽略设置，
+        //    只看调用有没有抛异常不足以保证「恰好一个入口」
+        if (!isHealthy(context) || !isEffectivelyEnabled(context, target)) {
+            AppLog.w(TAG, "切换后入口状态异常，回滚")
+            restore(context, previous)
+            return false
+        }
+        return true
+    }
+
+    /** 把 alias 恢复到 [previous] 描述的状态；尽力而为，单项失败只记日志 */
+    private fun restore(context: Context, previous: List<Icon>) {
+        for (icon in Icon.entries) {
+            val state = if (icon in previous) {
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+            } else {
+                PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+            }
+            setState(context, icon, state)
+        }
+    }
+
+    /** @return 系统调用是否成功（异常/被拒绝返回 false） */
+    private fun setState(context: Context, icon: Icon, state: Int): Boolean {
+        val pm = context.packageManager
+        val cn = ComponentName(context.packageName, context.packageName + icon.aliasName)
+        return runCatching {
+            pm.setComponentEnabledSetting(cn, state, PackageManager.DONT_KILL_APP)
+        }.onFailure {
+            AppLog.w(TAG, "设置 ${icon.aliasName} 状态失败: ${it.message}")
+        }.isSuccess
     }
 }

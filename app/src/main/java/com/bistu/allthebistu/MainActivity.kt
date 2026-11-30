@@ -56,6 +56,7 @@ import com.bistu.allthebistu.data.chaoxing.ChaoxingApi
 import com.bistu.allthebistu.data.chaoxing.ChaoxingSession
 import com.bistu.allthebistu.data.chaoxing.ChaoxingStore
 import com.bistu.allthebistu.data.chaoxing.SyncReport
+import com.bistu.allthebistu.data.chaoxing.SyncReportMerge
 import com.bistu.allthebistu.ui.LifeScreen
 import com.bistu.allthebistu.ui.ai.AiPlanScreen
 import com.bistu.allthebistu.ui.ai.ApiKeySheet
@@ -336,8 +337,6 @@ private fun AppRoot(
         scope.launch {
             chaoxingSyncing = true
             chaoxingProgress = "准备中…"
-            val previousExams = chaoxingReport?.exams.orEmpty()
-            val previousNotices = chaoxingReport?.notices.orEmpty()
             val fresh = runCatching {
                 chaoxingApi.syncAll { text -> chaoxingProgress = text }
             }.getOrElse { e ->
@@ -358,25 +357,8 @@ private fun AppRoot(
             }
 
             // 考试和通知都是独立一趟拉的，失败时别把上次缓存清掉。
-            // 注意区分「没拉到」和「确实没有」：
-            //  - 考试：syncAll 从不拉考试，exams 必空 → 有旧缓存就保留
-            //  - 通知：noticeError != null 才是失败；空列表 + 无错误 = 真没通知，该显示空
-            val noticeFailed = fresh.noticeError != null
-            val merged = fresh.copy(
-                exams = if (fresh.exams.isEmpty()) previousExams else fresh.exams,
-                examError = if (fresh.exams.isEmpty()) chaoxingReport?.examError else fresh.examError,
-                notices = if (noticeFailed && previousNotices.isNotEmpty()) previousNotices else fresh.notices,
-                unreadNotices = if (noticeFailed && previousNotices.isNotEmpty()) {
-                    chaoxingReport?.unreadNotices
-                } else {
-                    fresh.unreadNotices
-                },
-                noticeError = if (noticeFailed && previousNotices.isNotEmpty()) {
-                    "通知这次没拉到，显示上次结果"
-                } else {
-                    fresh.noticeError
-                },
-            )
+            // 具体规则（失败 / 部分成功 / 真没通知）集中在 SyncReportMerge，有单测钉住。
+            val merged = SyncReportMerge.merge(fresh, chaoxingReport)
             chaoxingReport = merged
             withContext(Dispatchers.IO) { chaoxingStore.save(merged) }
             // 作业表变了 → 提醒跟着重排（交掉的会自动剔除）
@@ -570,13 +552,17 @@ private fun AppRoot(
                     },
                     currentAppIcon = appIcon,
                     onAppIconChange = { icon ->
-                        if (icon != appIcon) {
+                        // 不能只比图标值：全部 alias 被禁用时 current() 也会兜底成「经典」，
+                        // 那样点当前项会被跳过，用户就再也没法把入口修回来
+                        if (icon != appIcon || !AppIconManager.isHealthy(context)) {
                             // 切 alias 会重建桌面图标，部分 launcher 会顺带把 App 进程收掉，
                             // 所以不 scope.launch —— 这是同步系统调用，必须当场做完
                             if (AppIconManager.apply(context, icon)) {
                                 appIcon = icon
                                 toast(context, "已切换，回桌面看新图标")
                             } else {
+                                // 失败时系统状态可能已回滚，重新读一次，别让选中态和桌面不一致
+                                appIcon = AppIconManager.current(context)
                                 toast(context, "切换失败，这台设备可能限制了桌面图标修改")
                             }
                         }

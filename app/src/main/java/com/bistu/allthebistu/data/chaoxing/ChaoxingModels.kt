@@ -127,6 +127,13 @@ data class SyncReport(
     val notices: List<NoticeItem> = emptyList(),
     /** 通知拉取失败的简短原因，不含在 fatal 里——通知失败不该否定作业结果 */
     val noticeError: String? = null,
+    /**
+     * 通知列表是否只拿到一部分（后续页请求/解析失败）。
+     *
+     * 和 [noticeError] 分开：拿到第一页仍然有内容可看，不该整份作废；
+     * 但它**不是完整快照**，不能直接覆盖上次更完整的缓存。
+     */
+    val noticeIncomplete: Boolean = false,
     /** 考试（单独一趟拉取，见 ChaoxingApi.fetchExamsFor） */
     val exams: List<ChaoxingExam> = emptyList(),
     /** 考试拉取失败原因；null 表示从没拉过 */

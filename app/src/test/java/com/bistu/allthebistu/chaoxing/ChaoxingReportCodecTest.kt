@@ -125,6 +125,17 @@ class ChaoxingReportCodecTest {
     }
 
     @Test
+    fun `通知不完整标记能往返_老缓存默认视为完整`() {
+        val partial = sampleReport().copy(noticeIncomplete = true)
+        val restored = ChaoxingReportCodec.decode(ChaoxingReportCodec.encode(partial))!!
+        assertTrue(restored.noticeIncomplete)
+
+        // 老缓存没有这个字段：不能因为缺字段就当失败，否则每次升级都要重新同步
+        val old = ChaoxingReportCodec.decode("""{"v":1,"startedAt":5,"notices":[]}""")!!
+        assertEquals(false, old.noticeIncomplete)
+    }
+
+    @Test
     fun `坏数据不崩溃，返回 null 或空报告`() {
         assertNull(ChaoxingReportCodec.decode("不是 JSON"))
         assertNull(ChaoxingReportCodec.decode(""))

@@ -2,6 +2,7 @@ package com.bistu.allthebistu.data.privacy
 
 import android.content.Context
 import com.bistu.allthebistu.data.log.AppLog
+import com.bistu.allthebistu.data.log.DumpFiles
 import com.bistu.allthebistu.data.ScheduleRepository
 import com.bistu.allthebistu.data.auth.SessionStore
 import com.bistu.allthebistu.data.prefs.AvatarStore
@@ -110,6 +111,13 @@ class UserDataCleaner(private val context: Context) {
         runCatching { com.bistu.allthebistu.data.ExamArrangementStore(context).clear() }
             .onSuccess { done += "考试安排" }
             .onFailure { AppLog.w(TAG, "清除考试安排失败: ${it.message}") }
+
+        // ②'-c 接口原始报文（教务考试 / 超星的原始响应）。
+        // 里面有姓名、学号、课程、通知正文，属于上一个账号的数据；
+        // 新增的「导出并分享」入口能直接把它发出去，所以必须跟着退出一起清。
+        runCatching { DumpFiles.clear(context) }
+            .onSuccess { done += "接口原始报文" }
+            .onFailure { AppLog.w(TAG, "清除接口原始报文失败: ${it.message}") }
 
         // ②''0 自建头像与昵称。
         // 头像可能是真人照片、昵称可能是真名，都算个人信息，跟着登录态一起清。

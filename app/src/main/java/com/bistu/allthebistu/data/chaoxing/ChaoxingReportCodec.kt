@@ -26,6 +26,8 @@ object ChaoxingReportCodec {
         report.fatal?.let { root.put("fatal", it) }
         report.unreadNotices?.let { root.put("unreadNotices", it) }
         report.noticeError?.let { root.put("noticeError", it) }
+        // 只写 true：老缓存里没有这个字段，读出来默认 false（完整），保持兼容
+        if (report.noticeIncomplete) root.put("noticeIncomplete", true)
         report.examError?.let { root.put("examError", it) }
 
         // 通知条目：老缓存没有这个字段，读出来就是空列表，界面显示「点同步看通知」
@@ -172,6 +174,7 @@ object ChaoxingReportCodec {
             unreadNotices = if (root.has("unreadNotices") && !root.isNull("unreadNotices")) root.optInt("unreadNotices") else null,
             notices = notices,
             noticeError = root.optString("noticeError", "").takeIf { it.isNotBlank() },
+            noticeIncomplete = root.optBoolean("noticeIncomplete", false),
             exams = exams,
             examError = root.optString("examError", "").takeIf { it.isNotBlank() }
         )

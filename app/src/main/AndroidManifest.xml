@@ -78,8 +78,9 @@
         <!--
           自定义图标（我的 → 外观 → 应用图标）：
           launcher 入口放在 activity-alias 上，切换时只 enable 一个、disable 其余，
-          MainActivity 本身永远 enabled —— 否则一旦全部 alias 都禁用，桌面就没图标了。
-          默认别名 default 常驻 enabled，保证任何情况下至少有一个入口。
+          MainActivity 本身永远 enabled —— 至少显式启动还能进得去。
+          默认别名只是在 Manifest 里初始 enabled；切换后由 AppIconManager 保证
+          恰好一个 alias 生效，它并不是常驻兜底（切换成功时同样会被禁用）。
         -->
         <activity-alias
             android:name=".LauncherDefault"
