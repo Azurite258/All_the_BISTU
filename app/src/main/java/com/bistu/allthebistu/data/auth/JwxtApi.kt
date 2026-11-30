@@ -6,6 +6,7 @@ import com.bistu.allthebistu.data.classroom.RoomTimetableParser
 import com.bistu.allthebistu.data.log.AppLog
 import com.bistu.allthebistu.data.ScheduleData
 import com.bistu.allthebistu.data.ScheduleParser
+import com.bistu.allthebistu.data.ExamArrangementParser
 import com.bistu.allthebistu.data.StudyReport
 import com.bistu.allthebistu.data.StudyReportParser
 import com.bistu.allthebistu.data.TermWeek
@@ -245,7 +246,7 @@ class JwxtApi(
         val attempts: List<String>,
     )
 
-    suspend fun fetchExamArrangementRaw(termCode: String): ExamRaw {
+    suspend fun fetchExamArrangementRaw(termCode: String, preferred: String? = null): ExamRaw {
         val attempts = mutableListOf<String>()
         var lastBody = ""
 
@@ -256,23 +257,34 @@ class JwxtApi(
             }
             if (body.isNotBlank()) lastBody = body
             attempts += "$name → ${body.length} 字节"
-            return if (looksLikeJwJson(body)) ExamRaw(body, name, attempts.toList()) else null
+            // 只认「datas 里真能找到 rows 数组」的回包。教务在参数不对时会回 200 +
+            // {"code":"0","datas":{}}，那不是「没有考试」而是「你少给了参数」，
+            // 当成功就会让界面显示「没查到考试」，把真正的毛病藏起来。
+            return if (ExamArrangementParser.hasRows(body)) ExamRaw(body, name, attempts.toList()) else null
         }
 
-        if (termCode.isNotBlank()) {
-            attempt("GET+XNXQDM") { getRaw("$API_EXAM?XNXQDM=$termCode") }?.let { return it }
+        // 上次成功的那一路排最前面：日常刷新只花 1 个请求，不必每次把四种都试一遍
+        val order = buildList {
+            if (!preferred.isNullOrBlank()) add(preferred)
+            add("GET+XNXQDM")
+            add("GET")
+            add("POST+XNXQDM")
+            add("POST")
+        }.distinct()
+
+        for (name in order) {
+            val raw = when (name) {
+                "GET+XNXQDM" ->
+                    if (termCode.isBlank()) null else attempt(name) { getRaw("$API_EXAM?XNXQDM=$termCode") }
+                "GET" -> attempt(name) { getRaw(API_EXAM) }
+                "POST+XNXQDM" -> attempt(name) { post(API_EXAM, mapOf("XNXQDM" to termCode)) }
+                "POST" -> attempt(name) { post(API_EXAM, emptyMap()) }
+                else -> null
+            }
+            if (raw != null) return raw
         }
-        attempt("GET") { getRaw(API_EXAM) }?.let { return it }
-        attempt("POST+XNXQDM") { post(API_EXAM, mapOf("XNXQDM" to termCode)) }?.let { return it }
-        attempt("POST") { post(API_EXAM, emptyMap()) }?.let { return it }
 
         return ExamRaw(lastBody, "none", attempts.toList())
-    }
-
-    /** 教务的 JSON 响应长这样：`{"code":"0","datas":{...}}`；登录页/报错页是 HTML */
-    private fun looksLikeJwJson(body: String): Boolean {
-        val t = body.trimStart()
-        return (t.startsWith("{") || t.startsWith("[")) && t.contains("\"datas\"")
     }
 
     /**

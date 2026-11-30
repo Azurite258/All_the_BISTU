@@ -399,14 +399,14 @@ class ChaoxingApi(
     // ────────────────────────────── HTTP 基础 ──────────────────────────────
 
     private fun newRequest(url: String): Request {
-        val host = runCatching { url.substringAfter("://").substringBefore('/') }.getOrDefault("")
-        val cookie = session.cookieHeaderFor(host)
+        // Cookie 不在这里手工塞：OkHttp 的 BridgeInterceptor 会用 cookieJar 的返回值
+        // **覆盖**同名头，而 jar 里已经合并了「磁盘按域名存的 + 服务端 Set-Cookie 增量」。
+        // 以前这里也塞一份，等于每个请求多解析一次 SharedPreferences 里的 Cookie JSON。
         return Request.Builder()
             .url(url)
             .header("User-Agent", UA)
             .header("Accept", "text/html,application/json,*/*")
             .header("Referer", "https://i.chaoxing.com/")
-            .apply { if (cookie.isNotBlank()) header("Cookie", cookie) }
             .build()
     }
 

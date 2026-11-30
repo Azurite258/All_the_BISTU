@@ -27,6 +27,18 @@ class ChaoxingSession(context: Context) {
     private val prefs = context.applicationContext
         .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
+    /**
+     * 按域名拆好的 Cookie 缓存。
+     *
+     * 一次同步要发几十上百个请求，每个请求都会问一次 "这个域名带什么 Cookie"，
+     * 不缓存就等于每次都在解析同一份 JSON。写盘（[save] / [clear]）和外部改动
+     * （[prefListener]）都会把它置空，所以不会读到旧 Cookie。
+     *
+     * 必须声明在 [_loggedIn] 之前：后者初始化时就会读 Cookie，缓存字段得先就位。
+     */
+    @Volatile
+    private var cookieCache: Map<String, String>? = null
+
     private val _loggedIn = MutableStateFlow(hasKeyCookie())
 
     /** 界面观察这个：登录/退出后立刻变，不用手动刷新 */
@@ -43,6 +55,8 @@ class ChaoxingSession(context: Context) {
      */
     private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == KEY_COOKIES) {
+            // 磁盘变了，内存里那份解析结果立刻作废（否则会一直用旧 Cookie 发请求）
+            cookieCache = null
             val value = hasKeyCookie()
             if (value != _loggedIn.value) {
                 _loggedIn.value = value
@@ -65,6 +79,7 @@ class ChaoxingSession(context: Context) {
         val obj = JSONObject()
         cleaned.forEach { (host, header) -> obj.put(host, header) }
         prefs.edit().putString(KEY_COOKIES, obj.toString()).commit()
+        cookieCache = null
         _loggedIn.value = hasKeyCookie()
         AppLog.d(TAG, "save: 保存 ${cleaned.size} 个域名的 Cookie，登录态=${_loggedIn.value}")
     }
@@ -91,6 +106,7 @@ class ChaoxingSession(context: Context) {
 
     fun clear() {
         prefs.edit().remove(KEY_COOKIES).commit()
+        cookieCache = null
         // WebView 的 Cookie 是**另一套存储**，只清 SharedPreferences 的话，
         // 「退出登录 → 重新登录」会带着旧会话直接进首页，连登录框都看不到。
         runCatching {
@@ -102,14 +118,23 @@ class ChaoxingSession(context: Context) {
     }
 
     private fun loadMap(): Map<String, String> {
-        val raw = prefs.getString(KEY_COOKIES, null) ?: return emptyMap()
-        return runCatching {
-            val obj = JSONObject(raw)
-            obj.keys().asSequence().associateWith { obj.optString(it, "") }
-        }.getOrElse {
-            AppLog.w(TAG, "loadMap 解析失败: ${it.message}")
+        // 每个请求都要调一次 cookieHeaderFor（还带 CookieJar 的双份调用），
+        // 一次同步就是上百次 JSON 解析。这里缓存解析结果，落盘变化时由 prefListener 置空。
+        cookieCache?.let { return it }
+        val raw = prefs.getString(KEY_COOKIES, null)
+        val parsed = if (raw == null) {
             emptyMap()
+        } else {
+            runCatching {
+                val obj = JSONObject(raw)
+                obj.keys().asSequence().associateWith { obj.optString(it, "") }
+            }.getOrElse {
+                AppLog.w(TAG, "loadMap 解析失败: ${it.message}")
+                emptyMap()
+            }
         }
+        cookieCache = parsed
+        return parsed
     }
 
     /** 关键 Cookie：学习通登录后一定有 _uid / UID，用来判断"是不是真的登录了" */

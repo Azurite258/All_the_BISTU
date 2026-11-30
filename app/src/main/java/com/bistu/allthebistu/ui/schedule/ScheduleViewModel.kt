@@ -5,8 +5,10 @@ import com.bistu.allthebistu.data.log.AppLog
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.bistu.allthebistu.data.LoadResult
+import com.bistu.allthebistu.data.ExamArrangement
 import com.bistu.allthebistu.data.ExamDump
 import com.bistu.allthebistu.data.ExamArrangementParser
+import com.bistu.allthebistu.data.ExamSnapshot
 import com.bistu.allthebistu.data.ScheduleRepository
 import com.bistu.allthebistu.data.Source
 import com.bistu.allthebistu.data.Course
@@ -423,18 +425,8 @@ class ScheduleViewModel(app: Application) : AndroidViewModel(app) {
     fun refreshExams() {
         if (_uiState.value.examLoading) return
 
-        // 测试账号：本地造几场，把界面点亮
         if (AuthHolder.isTestSession) {
-            val fake = TestAccount.examArrangements()
-            examStore.save(com.bistu.allthebistu.data.ExamSnapshot(System.currentTimeMillis(), fake))
-            _uiState.update {
-                it.copy(
-                    exams = fake,
-                    examLoading = false,
-                    examError = null,
-                    examFetchedAt = System.currentTimeMillis()
-                )
-            }
+            applyTestExams()
             return
         }
 
@@ -447,77 +439,97 @@ class ScheduleViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             _uiState.update { it.copy(examLoading = true, examError = null) }
             val api = JwxtApi(auth)
-            // 学期代码拿不到就退回空串：请求会走「GET 不带 XNXQDM」那一路，多试一次而已
-            val termCode = runCatching { api.getCurrentTerm().first }
-                .onFailure { AppLog.w(TAG, "取当前学期失败（考试接口仍会试无参调用）: ${it.message}") }
-                .getOrDefault("")
-
-            runCatching { api.fetchExamArrangementRaw(termCode) }.fold(
-                onSuccess = { raw ->
-                    AppLog.d(TAG, "考试安排调用: ${raw.call}；尝试 ${raw.attempts.joinToString(" | ")}")
-
-                    if (raw.call == "none") {
-                        // 四种调用全没拿到 JSON：把最后一次的原文存下来，界面保留旧数据
-                        if (raw.body.isNotBlank()) ExamDump.save(getApplication(), "nobody", raw.body)
-                        _uiState.update {
-                            it.copy(
-                                examLoading = false,
-                                examError = "考试接口四种调法都没返回数据（${raw.attempts.joinToString("；")}）"
-                            )
-                        }
-                        return@fold
-                    }
-
-                    runCatching { ExamArrangementParser.parse(raw.body) }.fold(
-                        onSuccess = { list ->
-                            val now = System.currentTimeMillis()
-                            if (list.isEmpty()) {
-                                // 「通了但一条都没有」多半是参数不对，必须留原始报文
-                                ExamDump.save(getApplication(), "empty", raw.body)
-                                _uiState.update {
-                                    it.copy(
-                                        exams = emptyList(),
-                                        examLoading = false,
-                                        examFetchedAt = now,
-                                        examError = "这次没查到考试安排（原文已存 files/ExamDumps，便于核对字段）"
-                                    )
-                                }
-                            } else {
-                                examStore.save(
-                                    com.bistu.allthebistu.data.ExamSnapshot(now, list)
-                                )
-                                _uiState.update {
-                                    it.copy(
-                                        exams = list,
-                                        examLoading = false,
-                                        examError = null,
-                                        examFetchedAt = now
-                                    )
-                                }
-                                AppLog.d(TAG, "考试安排: ${list.size} 场，最近 ${list.firstOrNull()?.courseName}")
-                            }
-                        },
-                        onFailure = { e ->
-                            ExamDump.save(getApplication(), "parse_fail", raw.body)
-                            _uiState.update {
-                                it.copy(
-                                    examLoading = false,
-                                    examError = "考试数据解析失败：${e.message}（原文已转储）"
-                                )
-                            }
-                        }
-                    )
-                },
-                onFailure = { e ->
+            val termCode = resolveTermCode(api)
+            runCatching { api.fetchExamArrangementRaw(termCode, examStore.lastRoute()) }
+                .onSuccess { raw -> applyExamRaw(raw) }
+                .onFailure { e ->
                     _uiState.update {
                         it.copy(examLoading = false, examError = e.message ?: "考试安排没拉下来")
                     }
                 }
-            )
         }
     }
 
-    /** 用户关掉底部登录引导条，或已经点了「去登录」 */    fun dismissLoginPrompt() {
+    /** 测试账号：本地造几场，把界面点亮（不触网） */
+    private fun applyTestExams() {
+        val fake = TestAccount.examArrangements()
+        val now = System.currentTimeMillis()
+        examStore.save(ExamSnapshot(now, fake))
+        _uiState.update {
+            it.copy(exams = fake, examLoading = false, examError = null, examFetchedAt = now)
+        }
+    }
+
+    /**
+     * 学期代码优先从课表结果里拿，拿不到才去问一次接口。
+     *
+     * 课表刚同步完 `loadResult.data.termCode` 就在手上，再调 `getCurrentTerm()`
+     * 等于白多一个 POST（三个表单参数、一两百毫秒）。
+     */
+    private suspend fun resolveTermCode(api: JwxtApi): String {
+        _uiState.value.loadResult?.data?.termCode?.takeIf { it.isNotBlank() }?.let { return it }
+        return runCatching { api.getCurrentTerm().first }
+            .onFailure { AppLog.w(TAG, "取当前学期失败（考试接口仍会试无参调用）: ${it.message}") }
+            .getOrDefault("")
+    }
+
+    /** 一次接口返回 → 界面状态：调用方式、原始报文、缓存三件事都收口在这 */
+    private fun applyExamRaw(raw: JwxtApi.ExamRaw) {
+        AppLog.d(TAG, "考试安排调用: ${raw.call}；尝试 ${raw.attempts.joinToString(" | ")}")
+
+        if (raw.call == "none") {
+            if (raw.body.isNotBlank()) ExamDump.save(getApplication(), "nobody", raw.body)
+            _uiState.update {
+                it.copy(
+                    examLoading = false,
+                    examError = "考试接口四种调法都没返回数据（${raw.attempts.joinToString("；")}）"
+                )
+            }
+            return
+        }
+
+        // 记住这次成功的那一路，下次刷新只发一个请求
+        examStore.saveRoute(raw.call)
+
+        runCatching { ExamArrangementParser.parse(raw.body) }.fold(
+            onSuccess = { items -> applyExamItems(items, raw.body) },
+            onFailure = { e ->
+                ExamDump.save(getApplication(), "parse_fail", raw.body)
+                _uiState.update {
+                    it.copy(
+                        examLoading = false,
+                        examError = "考试数据解析失败：${e.message}（原文已转储）"
+                    )
+                }
+            }
+        )
+    }
+
+    /** 「一条都没有」也算拿到数据，但要留原文 —— 多半是字段名不对，不是真没考试 */
+    private fun applyExamItems(items: List<ExamArrangement>, rawBody: String) {
+        val now = System.currentTimeMillis()
+        if (items.isEmpty()) {
+            ExamDump.save(getApplication(), "empty", rawBody)
+            _uiState.update {
+                it.copy(
+                    exams = emptyList(),
+                    examLoading = false,
+                    examFetchedAt = now,
+                    examError = "这次没查到考试安排（原文已存 files/ExamDumps，便于核对字段）"
+                )
+            }
+            return
+        }
+
+        examStore.save(ExamSnapshot(now, items))
+        _uiState.update {
+            it.copy(exams = items, examLoading = false, examError = null, examFetchedAt = now)
+        }
+        AppLog.d(TAG, "考试安排: ${items.size} 场，最近 ${items.firstOrNull()?.courseName}")
+    }
+
+    /** 用户关掉底部登录引导条，或已经点了「去登录」 */
+    fun dismissLoginPrompt() {
         _uiState.update { it.copy(showLoginPrompt = false) }
     }
 

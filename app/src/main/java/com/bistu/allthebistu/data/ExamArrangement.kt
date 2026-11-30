@@ -43,8 +43,21 @@ data class ExamArrangement(
 ) {
     val hasTime: Boolean get() = startAt > 0L
 
+    /**
+     * 收卷时刻。
+     *
+     * 接口没给结束时间时按 **1 小时** 兜底 —— 必须和 [examCountdownText] 用同一个口径，
+     * 否则会出现「倒计时写着正在进行、卡片却被折进『已考完』」这种自相矛盾的画面。
+     */
+    val finishAt: Long
+        get() = when {
+            endAt > 0L -> endAt
+            startAt > 0L -> startAt + 3_600_000L
+            else -> 0L
+        }
+
     /** 是否已经考完（没时间的一律当没考完，别把数据不全的条目划掉） */
-    fun isFinished(now: Long): Boolean = hasTime && (if (endAt > 0L) endAt else startAt) < now
+    fun isFinished(now: Long): Boolean = hasTime && now >= finishAt
 }
 
 /**
@@ -65,7 +78,7 @@ object ExamArrangementParser {
     private val DATE_COMPACT = Regex("""(?:^|\D)(\d{4})(\d{2})(\d{2})(?:\D|$)""")
     private val CLOCK_PATTERN = Regex("""(\d{1,2})[:：](\d{2})""")
 
-    fun parse(rawJson: String, now: Long = System.currentTimeMillis()): List<ExamArrangement> {
+    fun parse(rawJson: String): List<ExamArrangement> {
         val root = runCatching { JSONObject(rawJson) }.getOrNull()
             ?: throw IllegalStateException("考试接口返回的不是 JSON 对象")
 
@@ -78,16 +91,39 @@ object ExamArrangementParser {
         val out = ArrayList<ExamArrangement>(rows.length())
         for (i in 0 until rows.length()) {
             val row = rows.optJSONObject(i) ?: continue
-            parseRow(row, now)?.let { out += it }
+            parseRow(row)?.let { out += it }
+        }
+        // 一条一行日志会把批量同步刷满，改成只报总数（原文另外存了 ExamDumps）
+        val missingTime = out.count { !it.hasTime }
+        if (missingTime > 0) {
+            AppLog.w(TAG, "$missingTime/${out.size} 条考试没解析出时间 —— 多半是日期格式没覆盖到")
         }
         return out.sortedWith(compareBy(nullsLast()) { if (it.hasTime) it.startAt else null })
     }
 
     /** 从各种外壳里把 rows 数组抠出来 */
     private fun findRows(root: JSONObject): JSONArray? {
-        val datas = root.optJSONObject("datas")
-        if (datas == null) return root.optJSONArray("rows")
+        val datas = root.optJSONObject("datas") ?: return root.optJSONArray("rows")
+        return findRowsIn(datas)
+    }
 
+    /**
+     * 「这段回包里到底有没有 rows」。
+     *
+     * 给上层判断**空回包**用：教务在参数不对时常常回 200 + `{"code":"0","datas":{}}`，
+     * 这不是「没有考试」，是「你少给了参数」。要是拿它当成功，界面就显示「没有考试安排」，
+     * 把真正的毛病藏起来，所以这种情况要接着试下一种调法。
+     *
+     * 合法的「这学期没考试」是 `datas.<模型>.rows: []` —— rows 在、数组为空，算成功。
+     */
+    fun hasRows(rawJson: String): Boolean {
+        val root = runCatching { JSONObject(rawJson) }.getOrNull() ?: return false
+        val code = root.optString("code", "")
+        if (code.isNotEmpty() && code != "0") return false
+        return findRows(root) != null
+    }
+
+    private fun findRowsIn(datas: JSONObject): JSONArray? {
         // datas.<模型名>.rows
         for (key in datas.keys()) {
             val child = datas.optJSONObject(key) ?: continue
@@ -101,7 +137,7 @@ object ExamArrangementParser {
         return null
     }
 
-    private fun parseRow(row: JSONObject, now: Long): ExamArrangement? {
+    private fun parseRow(row: JSONObject): ExamArrangement? {
         val course = pick(row, "KCMC", "KCM", "KCNAME", "courseName", "COURSE_NAME").trim()
         // 没有课程名的行基本是汇总行 / 表头，直接丢
         if (course.isEmpty()) return null
@@ -143,15 +179,16 @@ object ExamArrangementParser {
             endAt = endAt,
             room = pick(row, "CDMC", "JASMC", "JSMC", "KSDD", "examRoom", "CDM").trim(),
             seatNo = pick(row, "ZWH", "ZWHMC", "seatNo", "seat").trim(),
-            timeText = listOf(combined, endTimeText).filter { it.isNotBlank() }
-                .joinToString(" ").trim(),
+            // 原始时间文本只用来「解析不出时间时兜底显示」，所以别把结束时间重复拼两遍
+            timeText = buildString {
+                append(combined.trim())
+                if (endTimeText.isNotBlank() && !combined.contains(endTimeText)) {
+                    if (isNotEmpty()) append(' ')
+                    append(endTimeText.trim())
+                }
+            },
             note = pick(row, "BZ", "MS", "note", "remark").trim(),
-        ).also {
-            if (it.startAt == 0L) {
-                // 时间没解出来不算失败，但值得留一行日志：多半是日期格式没覆盖到
-                AppLog.w(TAG, "考试条目没有时间：${it.courseName} / 原文「${it.timeText}」")
-            }
-        }
+        )
     }
 
     /** 按候选 key 取第一个非空字符串 */
@@ -273,6 +310,9 @@ class ExamArrangementStore(private val context: Context) {
 
     private val json = Json { ignoreUnknownKeys = true }
     private val file: File get() = File(context.filesDir, FILE_NAME)
+    private val prefs by lazy {
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    }
 
     fun save(snapshot: ExamSnapshot) {
         runCatching {
@@ -300,9 +340,24 @@ class ExamArrangementStore(private val context: Context) {
         runCatching { if (file.exists()) file.delete() }
     }
 
+    /**
+     * 上次成功的调用方式（`GET+XNXQDM` / `POST` …）。
+     *
+     * 接口参数还没定论，但「上次哪种调法通了」本身很稳定。记住它，日常刷新就只发 1 个请求，
+     * 而不是每次都把四种试探一遍（最坏 4 个请求 + 4 次重试）。
+     * 这里不跟着退出登录清 —— 它不是个人数据，是接口形状。
+     */
+    fun lastRoute(): String? = runCatching { prefs.getString(KEY_ROUTE, null) }.getOrNull()
+
+    fun saveRoute(call: String) {
+        runCatching { prefs.edit().putString(KEY_ROUTE, call).apply() }
+    }
+
     private companion object {
         const val TAG = "ExamStore"
         const val FILE_NAME = "exam_arrangements.json"
+        const val PREFS_NAME = "exam_api"
+        const val KEY_ROUTE = "last_good_call"
     }
 }
 
@@ -312,7 +367,13 @@ object ExamDump {
     private const val MAX_FILES = 5
     private const val DIR = "ExamDumps"
 
+    /** 上一次写的内容指纹。同一份报文反复失败（比如自动刷新每 6 小时一次）不该重复落盘 */
+    private var lastDigest: String? = null
+
     fun save(context: Context, tag: String, body: String) {
+        val digest = "$tag:${body.length}:${body.hashCode()}"
+        if (digest == lastDigest) return
+        lastDigest = digest
         runCatching {
             val dir = File(context.filesDir, DIR).apply { mkdirs() }
             val name = "exam_${tag}_${System.currentTimeMillis()}.json"

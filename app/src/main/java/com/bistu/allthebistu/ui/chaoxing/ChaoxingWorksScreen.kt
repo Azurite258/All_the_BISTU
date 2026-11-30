@@ -105,11 +105,13 @@ fun ChaoxingWorksScreen(
     val busy = if (tab == 0) syncing else jwxtExamsLoading
 
     // 第一次切到「考试」页签时自动拉一次；缓存超过 6 小时也重拉。
-    // 不做成「每次进页面都拉」：这个接口要 1~4 个试探请求，没必要每次都打
+    // 不做成「每次进页面都拉」：这个接口要 1~4 个试探请求，没必要每次都打。
+    // 上一次失败就不自动重试 —— 接口坏了的时候每次进页面都发 4 个请求纯属浪费，
+    // 这种情况让用户点提示卡里的「再查一次」。
     LaunchedEffect(tab, jwxtExamsFetchedAt) {
         val stale = jwxtExamsFetchedAt <= 0L ||
             System.currentTimeMillis() - jwxtExamsFetchedAt > 6 * 3_600_000L
-        if (tab == 1 && jwxtLoggedIn && stale && !jwxtExamsLoading) {
+        if (tab == 1 && jwxtLoggedIn && stale && !jwxtExamsLoading && jwxtExamsError == null) {
             onRefreshJwxtExams()
         }
     }
@@ -164,9 +166,14 @@ fun ChaoxingWorksScreen(
         }
 
         // 同步进度单独一行：只在同步时出现，不挤占列表
-        if (syncing || examSyncing) {
+        if (syncing || examSyncing || jwxtExamsLoading) {
             Text(
-                text = syncProgress.ifBlank { "正在同步…" },
+                // 教务考试和超星各走一条线，进度文案别串味儿
+                text = if (jwxtExamsLoading && !syncing && !examSyncing) {
+                    "正在拉考试安排…"
+                } else {
+                    syncProgress.ifBlank { "正在同步…" }
+                },
                 fontSize = 11.sp,
                 color = colors.onSurfaceVariant,
                 maxLines = 1,

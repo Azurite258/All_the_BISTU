@@ -41,7 +41,7 @@ class ExamArrangementParserTest {
             ],"totalSize":1}}}
         """.trimIndent()
 
-        val list = ExamArrangementParser.parse(json, now("2026-01-05", 10))
+        val list = ExamArrangementParser.parse(json)
 
         assertEquals(1, list.size)
         val e = list[0]
@@ -57,7 +57,7 @@ class ExamArrangementParserTest {
     @Test
     fun `datas 下面直接挂 rows 也认`() {
         val json = """{"code":"0","datas":{"rows":[{"KCMC":"大学英语","KSRQ":"2026-01-09","KSSJ":"14:00"}]}}"""
-        val list = ExamArrangementParser.parse(json, now("2026-01-05", 10))
+        val list = ExamArrangementParser.parse(json)
         assertEquals(1, list.size)
         assertEquals(at("2026-01-09", 14), list[0].startAt)
         assertEquals(0L, list[0].endAt)   // 只给了开始时间
@@ -67,7 +67,7 @@ class ExamArrangementParserTest {
     fun `字段别名（KCM_CDM_ZWH）也能取到`() {
         val json = """{"datas":{"rows":[{"KCM":"物理","KSRQ":"2026-01-10","KSSJ":"08:30-10:30",
             "CDM":"教二楼 108","ZWHMC":"31","MS":"开卷"}]}}"""
-        val e = ExamArrangementParser.parse(json, now("2026-01-05", 10)).single()
+        val e = ExamArrangementParser.parse(json).single()
         assertEquals("物理", e.courseName)
         assertEquals("教二楼 108", e.room)
         assertEquals("31", e.seatNo)
@@ -77,7 +77,7 @@ class ExamArrangementParserTest {
     @Test
     fun `日期和时间揉在一列里也能拆开`() {
         val json = """{"datas":{"rows":[{"KCMC":"数据结构","KSSJ":"2026-01-11 09:00~11:00"}]}}"""
-        val e = ExamArrangementParser.parse(json, now("2026-01-05", 10)).single()
+        val e = ExamArrangementParser.parse(json).single()
         assertEquals(at("2026-01-11", 9), e.startAt)
         assertEquals(at("2026-01-11", 11), e.endAt)
     }
@@ -85,7 +85,7 @@ class ExamArrangementParserTest {
     @Test
     fun `紧凑日期 20260112 也认`() {
         val json = """{"datas":{"rows":[{"KCMC":"线性代数","KSRQ":"20260112","KSSJ":"10:00-12:00"}]}}"""
-        val e = ExamArrangementParser.parse(json, now("2026-01-05", 10)).single()
+        val e = ExamArrangementParser.parse(json).single()
         assertEquals(at("2026-01-12", 10), e.startAt)
     }
 
@@ -93,7 +93,7 @@ class ExamArrangementParserTest {
     fun `结束日期跨天时用结束日期`() {
         val json = """{"datas":{"rows":[{"KCMC":"夜考","KSRQ":"2026-01-13","KSSJ":"23:00",
             "JSRQ":"2026-01-14","JSSJ":"01:00"}]}}"""
-        val e = ExamArrangementParser.parse(json, now("2026-01-05", 10)).single()
+        val e = ExamArrangementParser.parse(json).single()
         assertEquals(at("2026-01-13", 23), e.startAt)
         assertEquals(at("2026-01-14", 1), e.endAt)
     }
@@ -103,7 +103,7 @@ class ExamArrangementParserTest {
     @Test
     fun `没有时间不算失败，只是 startAt 为 0`() {
         val json = """{"datas":{"rows":[{"KCMC":"待定考试","KSRQ":"另行通知"}]}}"""
-        val e = ExamArrangementParser.parse(json, now("2026-01-05", 10)).single()
+        val e = ExamArrangementParser.parse(json).single()
         assertTrue(e.hasTime.not())
         assertEquals(0L, e.startAt)
         assertEquals("另行通知", e.timeText)
@@ -115,7 +115,7 @@ class ExamArrangementParserTest {
             {"KSRQ":"2026-01-08","KSSJ":"09:00"},
             {"KCMC":"有名字的","KSRQ":"2026-01-09","KSSJ":"09:00"}
         ]}}"""
-        val list = ExamArrangementParser.parse(json, now("2026-01-05", 10))
+        val list = ExamArrangementParser.parse(json)
         assertEquals(1, list.size)
         assertEquals("有名字的", list[0].courseName)
     }
@@ -123,14 +123,14 @@ class ExamArrangementParserTest {
     @Test
     fun `code 非 0 要抛异常（让上层转储原文）`() {
         val json = """{"code":"-1","msg":"未登录"}"""
-        val error = runCatching { ExamArrangementParser.parse(json, now("2026-01-05", 10)) }.exceptionOrNull()
+        val error = runCatching { ExamArrangementParser.parse(json) }.exceptionOrNull()
         assertTrue("应该抛异常，实际 $error", error is IllegalStateException)
         assertTrue(error!!.message!!.contains("未登录"))
     }
 
     @Test
     fun `不是 JSON 要抛异常`() {
-        val error = runCatching { ExamArrangementParser.parse("<html>登录</html>", now("2026-01-05", 10)) }
+        val error = runCatching { ExamArrangementParser.parse("<html>登录</html>") }
             .exceptionOrNull()
         assertTrue(error is IllegalStateException)
     }
@@ -138,7 +138,7 @@ class ExamArrangementParserTest {
     @Test
     fun `空 rows 返回空列表而不是崩溃`() {
         val json = """{"code":"0","datas":{"queryMyExamArrangeMent":{"rows":[]}}}"""
-        assertTrue(ExamArrangementParser.parse(json, now("2026-01-05", 10)).isEmpty())
+        assertTrue(ExamArrangementParser.parse(json).isEmpty())
     }
 
     // ────────────────────────── 排序 ──────────────────────────
@@ -151,7 +151,7 @@ class ExamArrangementParserTest {
             {"KCMC":"A","KSRQ":"2026-01-08","KSSJ":"09:00"},
             {"KCMC":"B","KSRQ":"2026-01-12","KSSJ":"09:00"}
         ]}}"""
-        val names = ExamArrangementParser.parse(json, now("2026-01-05", 10)).map { it.courseName }
+        val names = ExamArrangementParser.parse(json).map { it.courseName }
         assertEquals(listOf("A", "B", "C", "待定"), names)
     }
 
@@ -213,5 +213,43 @@ class ExamArrangementParserTest {
         assertEquals(LocalDate.of(2026, 1, 5), ExamArrangementParser.extractDate("2026.1.5"))
         assertEquals(LocalDate.of(2026, 1, 5), ExamArrangementParser.extractDate("20260105"))
         assertNull(ExamArrangementParser.extractDate("另行通知"))
+    }
+
+    // ────────────────────────── 空回包识别 ──────────────────────────
+
+    @Test
+    fun `datas 是空对象不算拿到数据`() {
+        // 教务参数不对时的典型回包：200 + code 0 + datas 空。不能当「没有考试」
+        assertTrue(ExamArrangementParser.hasRows("""{"code":"0","datas":{}}""").not())
+        assertTrue(ExamArrangementParser.hasRows("""{"code":"0","datas":{"totalSize":0}}""").not())
+    }
+
+    @Test
+    fun `rows 为空数组算拿到数据`() {
+        // 合法的「这学期没排考」：rows 在、数组为空
+        assertTrue(ExamArrangementParser.hasRows("""{"code":"0","datas":{"x":{"rows":[]}}}"""))
+    }
+
+    @Test
+    fun `HTML 和错误码都不算拿到数据`() {
+        assertTrue(ExamArrangementParser.hasRows("<html>登录</html>").not())
+        assertTrue(ExamArrangementParser.hasRows("""{"code":"-1","datas":{"x":{"rows":[]}}}""").not())
+    }
+
+    // ────────────────────────── 已考完的判定 ──────────────────────────
+
+    @Test
+    fun `没有结束时间时按一小时兜底，且和倒计时口径一致`() {
+        // 只给了开考时间：09:00 开考、接口没给收卷时间
+        val json = """{"datas":{"rows":[{"KCMC":"只给开始","KSRQ":"2026-01-05","KSSJ":"09:00"}]}}"""
+        val e = ExamArrangementParser.parse(json).single()
+
+        assertEquals(at("2026-01-05", 10), e.finishAt)
+        // 09:30 —— 倒计时说「正在进行」，就不能被折进「已考完」
+        assertTrue(e.isFinished(at("2026-01-05", 9, 30)).not())
+        assertEquals("正在进行", examCountdownText(e.startAt, e.endAt, at("2026-01-05", 9, 30)))
+        // 10:01 —— 两边都翻成「结束」
+        assertTrue(e.isFinished(at("2026-01-05", 10, 1)))
+        assertEquals("已结束", examCountdownText(e.startAt, e.endAt, at("2026-01-05", 10, 1)))
     }
 }
