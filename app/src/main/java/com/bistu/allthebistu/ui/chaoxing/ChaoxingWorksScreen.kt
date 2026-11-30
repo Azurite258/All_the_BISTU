@@ -19,7 +19,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -271,7 +271,10 @@ private fun WorksList(
                     modifier = Modifier.padding(top = 6.dp, bottom = 2.dp)
                 )
             }
-            items(list, key = { "${it.courseName}|${it.title}|${it.dueAt}" }) { work ->
+            // key 里必须带下标：同一门课的两条作业标题和截止时间完全可能一模一样
+            // （老师重发、复制作业、或者两条都推不出截止时间 → dueAt 都是 null）。
+            // 只按内容拼 key 会撞 key，LazyColumn 会直接抛 IllegalArgumentException 整页崩掉
+            itemsIndexed(list, key = { index, _ -> "${bucket.name}#$index" }) { _, work ->
                 WorkRow(work = work, now = now, onClick = { onOpenWork(work) })
             }
         }
@@ -380,7 +383,8 @@ private fun ExamsList(
                 )
             }
         }
-        items(exams, key = { "${it.courseName}|${it.title}|${it.startAt}" }) { exam ->
+        // 同上：考试标题重复（同一门课两场「期末考试」）且 startAt 都可能为 null，key 里带下标
+        itemsIndexed(exams, key = { index, _ -> "exam#$index" }) { _, exam ->
             Column(
                 modifier = Modifier
                     .fillMaxWidth()

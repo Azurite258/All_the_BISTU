@@ -1,6 +1,8 @@
 package com.bistu.allthebistu
 
 import android.app.Application
+import com.bistu.allthebistu.data.chaoxing.ChaoxingSession
+import com.bistu.allthebistu.data.chaoxing.ChaoxingStore
 import com.bistu.allthebistu.data.event.EventStore
 import com.bistu.allthebistu.data.log.AppLog
 import com.bistu.allthebistu.data.patch.CoursePatchStore
@@ -9,6 +11,7 @@ import com.bistu.allthebistu.data.reminder.CourseReminderScheduler
 import com.bistu.allthebistu.data.reminder.EventReminderScheduler
 import com.bistu.allthebistu.data.reminder.ReminderNotifier
 import com.bistu.allthebistu.data.reminder.ReminderWork
+import com.bistu.allthebistu.data.reminder.WorkReminderScheduler
 
 /**
  * 应用入口。
@@ -42,5 +45,15 @@ class BistuApp : Application() {
 
         // 自定义日程同理：是用户自己写的东西，退出登录要一起清掉
         UserDataWipers.register("自定义日程") { EventStore.wipe(this) }
+
+        // 超星学习通是三样东西：WebView/OkHttp 的登录 Cookie、同步缓存
+        // （作业标题、考试安排、通知未读数全是个人数据）、作业截止提醒的闹钟。
+        // 一样都不清的话：换个人登录会直接看到上一个人的作业清单，
+        // 而且缓存里的旧作业还会继续按旧数据排提醒 —— 提醒响了却打不开。
+        UserDataWipers.register("超星学习通") {
+            ChaoxingSession(this).clear()
+            ChaoxingStore(this).clear()
+            WorkReminderScheduler.cancelAll(this)
+        }
     }
 }

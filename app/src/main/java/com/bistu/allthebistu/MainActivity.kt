@@ -225,8 +225,11 @@ private fun AppRoot(
     // 先把上次同步结果顶上去：进程被系统回收、手机重启之后，
     // 卡片不该退回「—」再让人干等二三十秒
     LaunchedEffect(Unit) {
-        if (chaoxingReport == null) {
-            chaoxingReport = withContext(Dispatchers.IO) { chaoxingStore.load() }
+        // 只有「还登着」才把上次的缓存顶上去：退出登录后缓存会被 UserDataCleaner 清掉，
+        // 但万一 Cookie 是被外部清掉的（换机、清数据），也不该把上一个账号的作业显示出来
+        if (chaoxingReport == null && chaoxingLoggedIn) {
+            val cached = withContext(Dispatchers.IO) { chaoxingStore.load() }
+            if (chaoxingLoggedIn) chaoxingReport = cached
         }
         // 启动时补一次作业提醒重排：AlarmManager 里的闹钟不跨进程死亡存活，
         // 上次排的也可能已经过期（作业交了 / 时间过了）
@@ -401,8 +404,12 @@ private fun AppRoot(
 
     // 登录页返回、登录态翻转 → 立刻同步一次。
     // 只在「本次是点卡片去登录的」时候触发，避免每次打开 App 都自动打一遍网络。
+    // 反过来：登录态没了（退出登录 / 清号）→ 内存里的报告必须一起清，
+    // 光清磁盘不够，卡片是直接渲染 SyncReport 的，不清就还挂着上一个人的作业。
     LaunchedEffect(chaoxingLoggedIn) {
-        if (awaitingChaoxingLogin && chaoxingLoggedIn) {
+        if (!chaoxingLoggedIn) {
+            chaoxingReport = null
+        } else if (awaitingChaoxingLogin) {
             awaitingChaoxingLogin = false
             syncChaoxing()
         }

@@ -189,9 +189,13 @@ class ChaoxingWebActivity : ComponentActivity() {
     ): WebView {
         val cm = CookieManager.getInstance()
         cm.setAcceptCookie(true)
-        cm.setAcceptThirdPartyCookies(WebView(ctx), true)
 
-        return WebView(ctx).apply {
+        val web = WebView(ctx)
+        // 同上：实例级设置必须落在真正加载页面的那个 WebView 上，
+        // 作业详情页里有跨域 iframe（附件预览），第三方 Cookie 不放行会显示空白
+        cm.setAcceptThirdPartyCookies(web, true)
+
+        return web.apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.useWideViewPort = true

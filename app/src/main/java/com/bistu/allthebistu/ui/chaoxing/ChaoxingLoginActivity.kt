@@ -166,7 +166,8 @@ class ChaoxingLoginActivity : ComponentActivity() {
             }
         }
 
-        fun collectAndExit() {
+        /** @return 真的收到并落盘了才返回 true —— 调用方靠这个决定要不要放开「正在退出」的闸门 */
+        fun collectAndExit(): Boolean {
             val map = mutableMapOf<String, String>()
             val cm = CookieManager.getInstance()
             ChaoxingSession.HOSTS.forEach { host ->
@@ -175,10 +176,11 @@ class ChaoxingLoginActivity : ComponentActivity() {
             }
             if (map.isEmpty()) {
                 Toast.makeText(this, "还没拿到登录态，请先在页面里登录", Toast.LENGTH_SHORT).show()
-                return
+                return false
             }
             ChaoxingSession(this).save(map)
             onCollected(map.size)
+            return true
         }
 
         /** 已经登上了吗（Cookie 里有 _uid/UID 就算） */
@@ -260,16 +262,21 @@ class ChaoxingLoginActivity : ComponentActivity() {
         ctx: Context,
         stripWhite: Boolean,
         onLoading: (Boolean) -> Unit,
-        onLoginDone: () -> Unit
+        onLoginDone: () -> Boolean
     ): WebView {
         val cm = CookieManager.getInstance()
         cm.setAcceptCookie(true)
-        cm.setAcceptThirdPartyCookies(WebView(ctx), true)
 
-        return WebView(ctx).apply {
+        val web = WebView(ctx)
+        // 必须在**真正要用的那个** WebView 上调：setAcceptThirdPartyCookies 是实例级设置，
+        // 原来写成 setAcceptThirdPartyCookies(WebView(ctx), true) —— 临时造一个再丢掉，
+        // 等于一行都没设，第三方域（passport2 → i.chaoxing.com）的 Cookie 会被丢掉
+        cm.setAcceptThirdPartyCookies(web, true)
+
+        return web.apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
-            settings.userAgentString = settings.userAgentString // 保持默认移动 UA，和抓 Cookie 的环境一致
+            // UA 保持系统默认：手机上的 WebView 本来就是移动 UA，和抓 Cookie 的环境一致
             setBackgroundColor(AndroidColor.TRANSPARENT)
             isVerticalScrollBarEnabled = false
             webViewClient = object : WebViewClient() {
@@ -304,8 +311,12 @@ class ChaoxingLoginActivity : ComponentActivity() {
      * 判定条件两条同时满足：页面落在个人空间/课程页，且 Cookie 里有 `_uid`/`UID`
      * （学习通登录后的必有字段）。只看跳转不看 Cookie 会误判，只看 Cookie 会在
      * 「上次没退干净」时立刻退出，所以两个都要。
+     *
+     * @param onDone 收 Cookie 的动作，返回 true 表示真的存下来了。
+     *   `exiting` 这个闸门只在「存成功」时才关死 —— 否则一次「Cookie 还没落盘」
+     *   就会把闸门永久关上，后面页面再怎么跳转都不会再自动退出，用户只能手动点返回。
      */
-    private fun checkLoginDone(url: String?, onDone: () -> Unit) {
+    private fun checkLoginDone(url: String?, onDone: () -> Boolean) {
         if (exiting || url == null) return
         val onHome = url.contains("i.chaoxing.com") ||
             url.contains("/space/") ||
@@ -314,6 +325,6 @@ class ChaoxingLoginActivity : ComponentActivity() {
         val cookie = CookieManager.getInstance().getCookie("https://i.chaoxing.com").orEmpty()
         if (!cookie.contains("_uid=") && !cookie.contains("UID=")) return
         exiting = true
-        onDone()
+        if (!onDone()) exiting = false
     }
 }

@@ -33,7 +33,7 @@ enum class WorkStatus(val label: String) {
         fun of(raw: String): WorkStatus = when (raw.trim()) {
             "未交", "未提交", "待提交" -> PENDING
             "待互评", "待互評" -> PEER_REVIEW
-            "待批阅", "待批閱", "待批改", "待批改" -> GRADING
+            "待批阅", "待批閱", "待批改" -> GRADING
             "已完成", "已批改", "已互评", "已互評", "已提交" -> DONE
             else -> UNKNOWN
         }
