@@ -1,6 +1,7 @@
 package com.bistu.allthebistu.data.auth
 
 import com.bistu.allthebistu.data.CreditCategory
+import com.bistu.allthebistu.data.ExamArrangement
 import com.bistu.allthebistu.data.StudyReport
 import com.bistu.allthebistu.data.card.PortalCardApi
 import java.text.SimpleDateFormat
@@ -167,6 +168,60 @@ object TestAccount {
             creditsSelection = selection,
             categories = categories,
             fetchedAt = System.currentTimeMillis(),
+        )
+    }
+
+    /**
+     * 测试账号的假考试安排。
+     *
+     * 故意排成「还有几天 / 明天 / 今天 / 已考完」四种，截图时能一次看全倒计时的所有形态。
+     * 时间按本机时区对齐到整点，不跟着 UTC 漂。
+     */
+    fun examArrangements(): List<ExamArrangement> {
+        fun at(dayOffset: Long, hour: Int, minute: Int = 0): Long {
+            val date = java.time.LocalDate.now().plusDays(dayOffset)
+            return java.time.LocalDateTime.of(
+                date,
+                java.time.LocalTime.of(hour, minute)
+            ).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        }
+
+        return listOf(
+            ExamArrangement(
+                courseName = "高等数学(A)Ⅰ",
+                examType = "期末考试",
+                startAt = at(1, 9),
+                endAt = at(1, 11),
+                room = "教一楼 301",
+                seatNo = "24",
+                note = "闭卷，可带计算器",
+            ),
+            ExamArrangement(
+                courseName = "大学英语(一)",
+                examType = "期末考试",
+                startAt = at(3, 14),
+                endAt = at(3, 16),
+                room = "教三楼 205",
+                seatNo = "07",
+                note = "含听力，需自备耳机",
+            ),
+            ExamArrangement(
+                courseName = "程序设计基础",
+                examType = "期末考试",
+                startAt = at(6, 9, 30),
+                endAt = at(6, 11, 30),
+                room = "实验楼 B402",
+                seatNo = "",
+                note = "机考",
+            ),
+            ExamArrangement(
+                courseName = "思想道德与法治",
+                examType = "期末考试",
+                startAt = at(-2, 15),
+                endAt = at(-2, 17),
+                room = "教二楼 108",
+                seatNo = "31",
+            ),
         )
     }
 }

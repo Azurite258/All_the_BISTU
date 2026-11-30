@@ -106,6 +106,11 @@ class UserDataCleaner(private val context: Context) {
             .onSuccess { done += "学业报告" }
             .onFailure { AppLog.w(TAG, "清除学业报告失败: ${it.message}") }
 
+        // ②'-b 考试安排（哪天在哪考哪一科，属于个人数据，也属于「上一个人的行踪」）
+        runCatching { com.bistu.allthebistu.data.ExamArrangementStore(context).clear() }
+            .onSuccess { done += "考试安排" }
+            .onFailure { AppLog.w(TAG, "清除考试安排失败: ${it.message}") }
+
         // ②''0 自建头像与昵称。
         // 头像可能是真人照片、昵称可能是真名，都算个人信息，跟着登录态一起清。
         // 注意头像在 filesDir 而不是 cacheDir：③ 那个 wipeCacheDirs 清不到它。

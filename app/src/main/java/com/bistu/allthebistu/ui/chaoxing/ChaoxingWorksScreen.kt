@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,27 +39,34 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.bistu.allthebistu.data.ExamArrangement
 import com.bistu.allthebistu.data.chaoxing.ChaoxingExam
 import com.bistu.allthebistu.data.chaoxing.ChaoxingWork
 import com.bistu.allthebistu.data.chaoxing.SyncReport
 import com.bistu.allthebistu.data.chaoxing.WorkStatus
+import com.bistu.allthebistu.data.examCountdownText
+import com.bistu.allthebistu.data.examPlaceText
+import com.bistu.allthebistu.data.examWhenText
 import com.bistu.allthebistu.ui.theme.LocalUiMetrics
 import com.bistu.allthebistu.ui.theme.pageBackgroundColor
 import com.bistu.allthebistu.ui.theme.styleCard
+import kotlinx.coroutines.delay
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 
 /**
- * 学习通作业/考试清单。
+ * 学习通作业 / 考试清单。
  *
  * **为什么需要这一页**：学习页那张卡片顶多列 3 条待交，剩下的只能显示
  * 「还有 20 条待交…」——看得见数字、看不到内容，等于没给。23 条待交作业里
  * 知道自己还差哪些，才是这个 App 最该解决的问题。
  *
- * 按截止时间自动分组（已过截止 / 今天 / 明天 / 本周内 / 更晚 / 无截止），
- * 点一条直接在内置 WebView 里打开超星详情页，看到就去写，不用再去学习通里翻。
+ * 两个页签的数据源是**两套**（2026-11-30 用户定的口径）：
+ *  - 「作业」= 超星（含它那个叫「考试」的任务型条目），按截止时间分组
+ *  - 「考试」= **教务系统的真实考试安排**（哪天几点、哪个教室、几号座位、还有几天），
+ *    超星那几场考试作为第二段挂在下面，因为它本质还是作业
  */
 @Composable
 fun ChaoxingWorksScreen(
@@ -67,9 +75,17 @@ fun ChaoxingWorksScreen(
     syncing: Boolean,
     syncProgress: String,
     examSyncing: Boolean,
+    /** 教务考试安排 */
+    jwxtExams: List<ExamArrangement>,
+    jwxtExamsLoading: Boolean,
+    jwxtExamsError: String?,
+    jwxtExamsFetchedAt: Long,
+    /** 教务是否已登录（没登录时只提示去登录，不显示「没有考试」） */
+    jwxtLoggedIn: Boolean,
     onBack: () -> Unit,
     onSync: () -> Unit,
     onSyncExams: () -> Unit,
+    onRefreshJwxtExams: () -> Unit,
     onOpenWork: (ChaoxingWork) -> Unit,
     onOpenExam: (ChaoxingExam) -> Unit,
     modifier: Modifier = Modifier
@@ -78,7 +94,25 @@ fun ChaoxingWorksScreen(
     val metrics = LocalUiMetrics.current
     var tab by rememberSaveable { mutableStateOf(0) }
     var onlyPending by rememberSaveable { mutableStateOf(true) }
-    val now = remember(report) { System.currentTimeMillis() }
+    // 倒计时按分钟走：打开着这一页跨过零点时，「明天」要自己变成「今天」
+    var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000L)
+            now = System.currentTimeMillis()
+        }
+    }
+    val busy = if (tab == 0) syncing else jwxtExamsLoading
+
+    // 第一次切到「考试」页签时自动拉一次；缓存超过 6 小时也重拉。
+    // 不做成「每次进页面都拉」：这个接口要 1~4 个试探请求，没必要每次都打
+    LaunchedEffect(tab, jwxtExamsFetchedAt) {
+        val stale = jwxtExamsFetchedAt <= 0L ||
+            System.currentTimeMillis() - jwxtExamsFetchedAt > 6 * 3_600_000L
+        if (tab == 1 && jwxtLoggedIn && stale && !jwxtExamsLoading) {
+            onRefreshJwxtExams()
+        }
+    }
 
     // 系统返回键 = 顶栏的「← 返回」。少了这一行，在清单页按返回会直接退出 App
     // （另外两个二级页 AiPlanScreen / TextbookLibraryScreen 也是这么处理的）
@@ -107,22 +141,23 @@ fun ChaoxingWorksScreen(
                     .padding(horizontal = 10.dp, vertical = 8.dp)
             )
             Text(
-                text = "超星学习通",
+                text = "作业与考试",
                 fontSize = 17.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = colors.onBackground,
                 modifier = Modifier.align(Alignment.Center)
             )
             Text(
-                text = if (syncing || examSyncing) "同步中…" else "同步",
+                text = if (busy) "同步中…" else "同步",
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
-                color = if (syncing || examSyncing) colors.onSurfaceVariant else colors.primary,
+                color = if (busy) colors.onSurfaceVariant else colors.primary,
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .clip(RoundedCornerShape(10.dp))
-                    .clickable(enabled = !syncing && !examSyncing) {
-                        if (tab == 0) onSync() else onSyncExams()
+                    // 「作业」页签刷超星，「考试」页签刷教务考试安排（超星考试另有小按钮）
+                    .clickable(enabled = !busy) {
+                        if (tab == 0) onSync() else onRefreshJwxtExams()
                     }
                     .padding(horizontal = 10.dp, vertical = 8.dp)
             )
@@ -154,7 +189,8 @@ fun ChaoxingWorksScreen(
             )
             Spacer(Modifier.width(8.dp))
             TabChip(
-                text = "考试 ${report?.exams?.size ?: 0}",
+                // 考试 = 教务的场次 + 超星那几场，两个来源都是用户眼里的「要考试了」
+                text = "考试 ${jwxtExams.size + (report?.exams?.size ?: 0)}",
                 selected = tab == 1,
                 onClick = { tab = 1 }
             )
@@ -163,14 +199,16 @@ fun ChaoxingWorksScreen(
         Spacer(Modifier.height(10.dp))
 
         when {
-            report == null || report.fatal != null -> EmptyState(
+            // 作业页签才受超星同步状态约束；考试页签主体是教务数据，
+            // 超星没登录也不该把它挡掉
+            tab == 0 && (report == null || report.fatal != null) -> EmptyState(
                 title = if (!loggedIn) "还没登录学习通" else "还没有数据",
                 body = report?.fatal ?: "点右上角「同步」拉一次，之后每次打开都会先显示上次结果",
                 action = if (loggedIn) "立即同步" to onSync else null
             )
 
             tab == 0 -> WorksList(
-                report = report,
+                report = requireNotNull(report),
                 now = now,
                 onlyPending = onlyPending,
                 onTogglePending = { onlyPending = it },
@@ -179,8 +217,15 @@ fun ChaoxingWorksScreen(
 
             else -> ExamsList(
                 report = report,
-                examSyncing = examSyncing,
-                onSyncExams = onSyncExams,
+                now = now,
+                exams = jwxtExams,
+                loading = jwxtExamsLoading,
+                error = jwxtExamsError,
+                fetchedAt = jwxtExamsFetchedAt,
+                jwxtLoggedIn = jwxtLoggedIn,
+                chaoxingExamSyncing = examSyncing,
+                onRefreshJwxt = onRefreshJwxtExams,
+                onSyncChaoxing = onSyncExams,
                 onOpenExam = onOpenExam
             )
         }
@@ -354,16 +399,33 @@ private fun StatusChip(status: WorkStatus) {
 
 // ────────────────────────────── 考试 ──────────────────────────────
 
+/**
+ * 考试页签。
+ *
+ * 第一段是**教务的真实考试安排**（主体，按开考时间排，带考场/座位/倒计时），
+ * 第二段是**超星那几场「考试」**（本质是任务型作业，所以放在下面，还可以点进详情）。
+ */
 @Composable
 private fun ExamsList(
-    report: SyncReport,
-    examSyncing: Boolean,
-    onSyncExams: () -> Unit,
+    report: SyncReport?,
+    now: Long,
+    exams: List<ExamArrangement>,
+    loading: Boolean,
+    error: String?,
+    fetchedAt: Long,
+    jwxtLoggedIn: Boolean,
+    chaoxingExamSyncing: Boolean,
+    onRefreshJwxt: () -> Unit,
+    onSyncChaoxing: () -> Unit,
     onOpenExam: (ChaoxingExam) -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
     val metrics = LocalUiMetrics.current
-    val exams = report.sortedExams
+    val chaoxingExams = report?.sortedExams.orEmpty()
+
+    // 已考完的排到最后：考试周里最有用的信息是「下一场是什么」
+    val upcoming = exams.filterNot { it.isFinished(now) }.sortedWith(compareBy { it.startAt })
+    val finished = exams.filter { it.isFinished(now) }.sortedByDescending { it.startAt }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -374,17 +436,88 @@ private fun ExamsList(
         ),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        // ── 教务考试 ──
+        item(key = "jwxt-header") {
+            SectionHeader(
+                title = "教务考试安排",
+                count = exams.size,
+                trailing = when {
+                    loading -> "拉取中…"
+                    fetchedAt > 0L -> "更新于 ${shortTime(fetchedAt)}"
+                    else -> null
+                }
+            )
+        }
+
         if (exams.isEmpty()) {
-            item {
+            item(key = "jwxt-empty") {
                 HintCard(
-                    title = if (examSyncing) "正在查考试…" else "还没有考试安排",
-                    body = report.examError ?: "点这里查一次（逐门课问一遍，二十来秒）",
-                    onClick = if (examSyncing) null else onSyncExams
+                    title = when {
+                        loading -> "正在拉考试安排…"
+                        !jwxtLoggedIn -> "还没登录教务"
+                        error != null -> "考试安排没拉下来"
+                        else -> "这学期没有排考试"
+                    },
+                    body = when {
+                        loading -> "一般一两秒"
+                        !jwxtLoggedIn -> "考试时间地点是教务系统的数据，登录后才有"
+                        error != null -> error
+                        else -> "等教务排考后会出现在这里；也可以点这里再查一次"
+                    },
+                    onClick = if (loading) null else onRefreshJwxt
                 )
             }
         }
-        // 同上：考试标题重复（同一门课两场「期末考试」）且 startAt 都可能为 null，key 里带下标
-        itemsIndexed(exams, key = { index, _ -> "exam#$index" }) { _, exam ->
+
+        itemsIndexed(upcoming, key = { index, _ -> "jwxt#$index" }) { _, exam ->
+            ExamCard(exam = exam, now = now)
+        }
+        if (finished.isNotEmpty()) {
+            item(key = "jwxt-finished-header") {
+                SectionHeader(title = "已考完", count = finished.size, trailing = null, dim = true)
+            }
+            itemsIndexed(finished, key = { index, _ -> "jwxt-done#$index" }) { _, exam ->
+                ExamCard(exam = exam, now = now)
+            }
+        }
+
+        // ── 超星考试（第二段）──
+        item(key = "cx-header") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp, bottom = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "学习通考试 · ${chaoxingExams.size}",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = colors.onSurfaceVariant
+                )
+                Spacer(Modifier.weight(1f))
+                Text(
+                    text = if (chaoxingExamSyncing) "查取中…" else "查一次",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = if (chaoxingExamSyncing) colors.onSurfaceVariant else colors.primary,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(enabled = !chaoxingExamSyncing, onClick = onSyncChaoxing)
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+            }
+        }
+        if (chaoxingExams.isEmpty()) {
+            item(key = "cx-empty") {
+                HintCard(
+                    title = "学习通里没有查到考试",
+                    body = report?.examError ?: "学习通的「考试」本质是任务型作业，有截止时间；这里列出来只是方便查看",
+                    onClick = if (chaoxingExamSyncing) null else onSyncChaoxing
+                )
+            }
+        }
+        itemsIndexed(chaoxingExams, key = { index, _ -> "cx#$index" }) { _, exam ->
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -417,6 +550,124 @@ private fun ExamsList(
             }
         }
     }
+}
+
+/** 一张教务考试卡：课程 + 类型 + 倒计时 + 时间 + 考场座位 + 备注 */
+@Composable
+private fun ExamCard(exam: ExamArrangement, now: Long) {
+    val colors = MaterialTheme.colorScheme
+    val finished = exam.isFinished(now)
+    val soon = exam.hasTime && !finished &&
+        examCountdownText(exam.startAt, exam.endAt, now).startsWith("今天")
+    val place = examPlaceText(exam.room, exam.seatNo)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .styleCard()
+            .padding(horizontal = 14.dp, vertical = 12.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = exam.courseName,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (finished) colors.onSurfaceVariant else colors.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+            if (exam.examType.isNotBlank()) {
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = exam.examType,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = if (finished) colors.onSurfaceVariant else colors.primary,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(
+                            (if (finished) colors.onSurfaceVariant else colors.primary).copy(alpha = 0.12f)
+                        )
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
+        }
+
+        Spacer(Modifier.height(6.dp))
+
+        // 倒计时单独一行，字号最大 —— 用户就是要一眼看到「还有几天」
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(
+                text = examCountdownText(exam.startAt, exam.endAt, now),
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Bold,
+                color = when {
+                    finished -> colors.onSurfaceVariant
+                    soon -> Color(0xFFC62828)
+                    else -> colors.primary
+                }
+            )
+            Spacer(Modifier.weight(1f))
+            Text(
+                text = examWhenText(exam.startAt, exam.endAt, exam.timeText),
+                fontSize = 11.sp,
+                color = colors.onSurfaceVariant
+            )
+        }
+
+        if (place.isNotBlank()) {
+            Spacer(Modifier.height(5.dp))
+            Text(
+                text = place,
+                fontSize = 12.sp,
+                color = if (finished) colors.onSurfaceVariant else colors.onSurface
+            )
+        }
+        if (exam.note.isNotBlank()) {
+            Spacer(Modifier.height(3.dp))
+            Text(
+                text = exam.note,
+                fontSize = 11.sp,
+                color = colors.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun SectionHeader(
+    title: String,
+    count: Int,
+    trailing: String?,
+    dim: Boolean = false
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "$title · $count",
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            color = if (dim) colors.onSurfaceVariant.copy(alpha = 0.7f) else colors.onSurfaceVariant
+        )
+        if (trailing != null) {
+            Spacer(Modifier.weight(1f))
+            Text(text = trailing, fontSize = 11.sp, color = colors.onSurfaceVariant)
+        }
+    }
+}
+
+/** 只给「更新于」用：今天显示时分，跨天显示月日 */
+private fun shortTime(at: Long): String {
+    val zone = ZoneId.systemDefault()
+    val t = Instant.ofEpochMilli(at).atZone(zone)
+    val today = Instant.ofEpochMilli(System.currentTimeMillis()).atZone(zone).toLocalDate()
+    return if (t.toLocalDate() == today) t.format(CLOCK) else t.format(DATE_CLOCK)
 }
 
 // ────────────────────────────── 小件 ──────────────────────────────

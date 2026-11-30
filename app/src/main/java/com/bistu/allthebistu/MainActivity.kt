@@ -610,7 +610,7 @@ private fun AppRoot(
             )
         }
 
-        // ── 超星作业 / 考试清单（全屏，盖住学习页）──
+        // ── 作业 / 考试清单（全屏，盖住学习页）──
         if (showWorks) {
             ChaoxingWorksScreen(
                 report = chaoxingReport,
@@ -618,9 +618,16 @@ private fun AppRoot(
                 syncing = chaoxingSyncing,
                 syncProgress = chaoxingProgress,
                 examSyncing = chaoxingExamSyncing,
+                // 考试页签的主体是教务考试安排（用户口径：只有教务的才叫考试）
+                jwxtExams = uiState.exams,
+                jwxtExamsLoading = uiState.examLoading,
+                jwxtExamsError = uiState.examError,
+                jwxtExamsFetchedAt = uiState.examFetchedAt,
+                jwxtLoggedIn = uiState.isLoggedIn,
                 onBack = { showWorks = false },
                 onSync = { syncChaoxing() },
                 onSyncExams = { syncChaoxingExams() },
+                onRefreshJwxtExams = { viewModel.refreshExams() },
                 onOpenWork = { work ->
                     val url = ChaoxingWebActivity.normalizeUrl(work.detailUrl)
                     if (url == null) {

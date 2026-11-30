@@ -5,6 +5,8 @@ import com.bistu.allthebistu.data.log.AppLog
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.bistu.allthebistu.data.LoadResult
+import com.bistu.allthebistu.data.ExamDump
+import com.bistu.allthebistu.data.ExamArrangementParser
 import com.bistu.allthebistu.data.ScheduleRepository
 import com.bistu.allthebistu.data.Source
 import com.bistu.allthebistu.data.Course
@@ -52,6 +54,19 @@ data class ScheduleUiState(
     /** 学业报告是否正在刷新 */
     val reportLoading: Boolean = false,
     /**
+     * 教务的考试安排（不是超星的）。
+     *
+     * 用户 2026-11-30 定的口径：**只有教务给的真实考试才叫「考试」**，
+     * 超星那边叫考试的东西本质是任务型作业，仍走在超星那条线上。
+     */
+    val exams: List<com.bistu.allthebistu.data.ExamArrangement> = emptyList(),
+    /** 考试安排是否正在拉取 */
+    val examLoading: Boolean = false,
+    /** 拉考试失败的原因；成功时清空 */
+    val examError: String? = null,
+    /** 考试数据的抓取时刻，界面显示「数据时间」用 */
+    val examFetchedAt: Long = 0L,
+    /**
      * 本机对课程的改动（备注 / 隐藏 / 编辑 / 复制）。
      *
      * [loadResult] 里的课程已经是套过这些改动之后的版本；这里再放一份原始集合，
@@ -77,6 +92,9 @@ class ScheduleViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 学业报告的本地缓存（文件 + JSON），退出登录时会被清掉 */
     private val reportStore = com.bistu.allthebistu.data.StudyReportStore(app)
+
+    /** 考试安排的本地缓存（同上，退出登录清掉） */
+    private val examStore = com.bistu.allthebistu.data.ExamArrangementStore(app)
 
     /**
      * 课程本地改动（备注 / 隐藏 / 编辑 / 复制）。
@@ -135,6 +153,15 @@ class ScheduleViewModel(app: Application) : AndroidViewModel(app) {
                 _uiState.update { it.copy(studyReport = cachedReport) }
             }
 
+            // 考试安排同理：先把缓存亮出来，界面立刻有「还有几天」可看
+            examStore.load()?.let { snapshot ->
+                if (snapshot.items.isNotEmpty()) {
+                    _uiState.update {
+                        it.copy(exams = snapshot.items, examFetchedAt = snapshot.fetchedAt)
+                    }
+                }
+            }
+
             // ② 恢复登录态
             val result = AuthHolder.autoLogin(getApplication())
             AppLog.d(TAG, "自动登录结果: $result")
@@ -162,6 +189,9 @@ class ScheduleViewModel(app: Application) : AndroidViewModel(app) {
                     publish(loaded)
                     _uiState.update { it.copy(isLoading = false, isRefreshing = false) }
                     refreshStudyReport()
+                    // 考试安排一学期变不了几次，只在「刚登录/刚启动成功」时拉一次，
+                    // 下拉刷新和打开页签另有触发（免得每次下拉都去打 4 次试探请求）
+                    refreshExams()
                 }
 
                 is AutoLoginResult.NeedManual -> {
@@ -335,7 +365,15 @@ class ScheduleViewModel(app: Application) : AndroidViewModel(app) {
             val loaded = repository.loadSchedule()
             publish(loaded)
             _uiState.update {
-                it.copy(isLoading = false, studyReport = null)
+                it.copy(
+                    isLoading = false,
+                    studyReport = null,
+                    // 考试时间地点也是个人数据，磁盘由 UserDataCleaner 清，内存这里也归零
+                    exams = emptyList(),
+                    examError = null,
+                    examLoading = false,
+                    examFetchedAt = 0L
+                )
             }
         }
     }
@@ -371,8 +409,115 @@ class ScheduleViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 用户关掉底部登录引导条，或已经点了「去登录」 */
-    fun dismissLoginPrompt() {
+    /**
+     * 拉教务的「我的考试安排」。
+     *
+     * 三件事要记住：
+     *  1. **失败不清旧数据**。接口没调通就继续显示上次那份缓存，
+     *     总比让用户看着「没有考试」然后考试当天跑错教室强。
+     *  2. **拉不到原文就转储**。这个接口是 2026-11-30 首次接的，参数和字段都没验证过，
+     *     所以「解析失败 / 查到 0 条」都把原始报文写进 `files/ExamDumps/`，
+     *     等真人登录跑一次，照着真报文改解析器就行。
+     *  3. 只做「看」不做「提醒」——用户明确说了考试不用闹钟，页签里看到倒计时就够。
+     */
+    fun refreshExams() {
+        if (_uiState.value.examLoading) return
+
+        // 测试账号：本地造几场，把界面点亮
+        if (AuthHolder.isTestSession) {
+            val fake = TestAccount.examArrangements()
+            examStore.save(com.bistu.allthebistu.data.ExamSnapshot(System.currentTimeMillis(), fake))
+            _uiState.update {
+                it.copy(
+                    exams = fake,
+                    examLoading = false,
+                    examError = null,
+                    examFetchedAt = System.currentTimeMillis()
+                )
+            }
+            return
+        }
+
+        val auth = AuthHolder.auth
+        if (auth == null) {
+            _uiState.update { it.copy(examError = "还没登录教务，考试安排要用教务账号才看得到") }
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(examLoading = true, examError = null) }
+            val api = JwxtApi(auth)
+            // 学期代码拿不到就退回空串：请求会走「GET 不带 XNXQDM」那一路，多试一次而已
+            val termCode = runCatching { api.getCurrentTerm().first }
+                .onFailure { AppLog.w(TAG, "取当前学期失败（考试接口仍会试无参调用）: ${it.message}") }
+                .getOrDefault("")
+
+            runCatching { api.fetchExamArrangementRaw(termCode) }.fold(
+                onSuccess = { raw ->
+                    AppLog.d(TAG, "考试安排调用: ${raw.call}；尝试 ${raw.attempts.joinToString(" | ")}")
+
+                    if (raw.call == "none") {
+                        // 四种调用全没拿到 JSON：把最后一次的原文存下来，界面保留旧数据
+                        if (raw.body.isNotBlank()) ExamDump.save(getApplication(), "nobody", raw.body)
+                        _uiState.update {
+                            it.copy(
+                                examLoading = false,
+                                examError = "考试接口四种调法都没返回数据（${raw.attempts.joinToString("；")}）"
+                            )
+                        }
+                        return@fold
+                    }
+
+                    runCatching { ExamArrangementParser.parse(raw.body) }.fold(
+                        onSuccess = { list ->
+                            val now = System.currentTimeMillis()
+                            if (list.isEmpty()) {
+                                // 「通了但一条都没有」多半是参数不对，必须留原始报文
+                                ExamDump.save(getApplication(), "empty", raw.body)
+                                _uiState.update {
+                                    it.copy(
+                                        exams = emptyList(),
+                                        examLoading = false,
+                                        examFetchedAt = now,
+                                        examError = "这次没查到考试安排（原文已存 files/ExamDumps，便于核对字段）"
+                                    )
+                                }
+                            } else {
+                                examStore.save(
+                                    com.bistu.allthebistu.data.ExamSnapshot(now, list)
+                                )
+                                _uiState.update {
+                                    it.copy(
+                                        exams = list,
+                                        examLoading = false,
+                                        examError = null,
+                                        examFetchedAt = now
+                                    )
+                                }
+                                AppLog.d(TAG, "考试安排: ${list.size} 场，最近 ${list.firstOrNull()?.courseName}")
+                            }
+                        },
+                        onFailure = { e ->
+                            ExamDump.save(getApplication(), "parse_fail", raw.body)
+                            _uiState.update {
+                                it.copy(
+                                    examLoading = false,
+                                    examError = "考试数据解析失败：${e.message}（原文已转储）"
+                                )
+                            }
+                        }
+                    )
+                },
+                onFailure = { e ->
+                    _uiState.update {
+                        it.copy(examLoading = false, examError = e.message ?: "考试安排没拉下来")
+                    }
+                }
+            )
+        }
+    }
+
+    /** 用户关掉底部登录引导条，或已经点了「去登录」 */    fun dismissLoginPrompt() {
         _uiState.update { it.copy(showLoginPrompt = false) }
     }
 
@@ -524,6 +669,10 @@ class ScheduleViewModel(app: Application) : AndroidViewModel(app) {
                 isLoggedIn = false,
                 studyReport = null,
                 reportLoading = false,
+                exams = emptyList(),
+                examError = null,
+                examLoading = false,
+                examFetchedAt = 0L,
                 autoLoginHint = "登录已过期，请重新登录",
                 showLoginPrompt = true,
                 isLoading = false,

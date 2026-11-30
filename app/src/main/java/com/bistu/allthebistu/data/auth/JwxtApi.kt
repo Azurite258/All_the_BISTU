@@ -222,6 +222,60 @@ class JwxtApi(
     }
 
     /**
+     * 「我的考试安排」的原始 JSON。
+     *
+     * 地址取自教务平台的模块注册（`wdkwapp/api/wdks/queryMyExamArrangeMent.do`，
+     * 即「我的考务 → 我的考试安排」），但**参数和返回结构都没验证过** ——
+     * 2026-11-30 第一次接，手上没有真实报文。所以四种最可能的调用方式依次试，
+     * 谁先回一份「像教务 JSON 的」就用谁：
+     *   ① `GET + XNXQDM`（教室清单那条经验：不带学期会静默返回空表）
+     *   ② `GET`（学业报告那条经验：有些接口 GET 就够）
+     *   ③ `POST + XNXQDM`（jwapp 主流写法）
+     *   ④ `POST`（空表单）
+     *
+     * 全都不像 JSON 也不抛死：把**最后一次拿到的原文**和尝试记录一起交回去，
+     * 上层会转储到 `files/ExamDumps/`，等真人登录后照报文改解析。
+     *
+     * @param termCode 学年学期，形如 `2026-2027-1`
+     */
+    data class ExamRaw(
+        val body: String,
+        /** 哪一路成功的；全失败是 `none` */
+        val call: String,
+        val attempts: List<String>,
+    )
+
+    suspend fun fetchExamArrangementRaw(termCode: String): ExamRaw {
+        val attempts = mutableListOf<String>()
+        var lastBody = ""
+
+        suspend fun attempt(name: String, call: suspend () -> String): ExamRaw? {
+            val body = runCatching { call() }.getOrElse { e ->
+                attempts += "$name → 失败：${e.message}"
+                return null
+            }
+            if (body.isNotBlank()) lastBody = body
+            attempts += "$name → ${body.length} 字节"
+            return if (looksLikeJwJson(body)) ExamRaw(body, name, attempts.toList()) else null
+        }
+
+        if (termCode.isNotBlank()) {
+            attempt("GET+XNXQDM") { getRaw("$API_EXAM?XNXQDM=$termCode") }?.let { return it }
+        }
+        attempt("GET") { getRaw(API_EXAM) }?.let { return it }
+        attempt("POST+XNXQDM") { post(API_EXAM, mapOf("XNXQDM" to termCode)) }?.let { return it }
+        attempt("POST") { post(API_EXAM, emptyMap()) }?.let { return it }
+
+        return ExamRaw(lastBody, "none", attempts.toList())
+    }
+
+    /** 教务的 JSON 响应长这样：`{"code":"0","datas":{...}}`；登录页/报错页是 HTML */
+    private fun looksLikeJwJson(body: String): Boolean {
+        val t = body.trimStart()
+        return (t.startsWith("{") || t.startsWith("[")) && t.contains("\"datas\"")
+    }
+
+    /**
      * 教室清单（实测 686 间，含教学楼/楼层/座位数/教室类型）。
      *
      * ## 必须带 `XNXQDM`

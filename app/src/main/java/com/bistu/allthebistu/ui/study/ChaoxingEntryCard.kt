@@ -137,8 +137,11 @@ fun ChaoxingEntryCard(
 
         // 卡片上最多只能列 3 条，剩下的必须有个去处 —— 否则 20 条待交作业
         // 在界面上等于不存在。这一行是整张卡里唯一能进清单页的入口。
-        // 放在 if 外面：一条待交都没有时，清单页里还有「考试」可看。
-        if (!syncing && report != null && report.fatal == null) {
+        //
+        // 2026-11-30 起这一行**常驻**（以前要求 report 非空且没 fatal 才显示）：
+        // 清单页的「考试」页签放的是**教务**的考试安排，跟超星登不登录没关系，
+        // 超星没同步过也得能进去看考试。
+        if (!syncing) {
             Spacer(Modifier.height(8.dp))
             Row(
                 modifier = Modifier
