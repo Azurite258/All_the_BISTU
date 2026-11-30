@@ -399,14 +399,19 @@ class ChaoxingApi(
     // ────────────────────────────── HTTP 基础 ──────────────────────────────
 
     private fun newRequest(url: String): Request {
-        // Cookie 不在这里手工塞：OkHttp 的 BridgeInterceptor 会用 cookieJar 的返回值
-        // **覆盖**同名头，而 jar 里已经合并了「磁盘按域名存的 + 服务端 Set-Cookie 增量」。
-        // 以前这里也塞一份，等于每个请求多解析一次 SharedPreferences 里的 Cookie JSON。
+        val host = runCatching { url.substringAfter("://").substringBefore('/') }.getOrDefault("")
+        val cookie = session.cookieHeaderFor(host)
+        // 手工塞的这份 Cookie 头平时会被 BridgeInterceptor 用 cookieJar 的结果覆盖掉，
+        // 看着像多余 —— 但它兜的是「jar 一条都构造不出来」的情况：
+        // cookieJar 里用 Cookie.Builder 逐条构造，超星某些值不合法（含花括号 / 空格）会被丢掉，
+        // 全被丢时 jar 返回空列表，OkHttp 就不设 Cookie 头了，这里那份原文还能顶上。
+        // 读它现在是纯内存查表（ChaoxingSession 有缓存），不再每个请求解析一次 JSON。
         return Request.Builder()
             .url(url)
             .header("User-Agent", UA)
             .header("Accept", "text/html,application/json,*/*")
             .header("Referer", "https://i.chaoxing.com/")
+            .apply { if (cookie.isNotBlank()) header("Cookie", cookie) }
             .build()
     }
 
