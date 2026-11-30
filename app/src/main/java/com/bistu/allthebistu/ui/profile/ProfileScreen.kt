@@ -2,6 +2,8 @@ package com.bistu.allthebistu.ui.profile
 
 import android.content.Context
 import androidx.activity.compose.BackHandler
+import com.bistu.allthebistu.data.log.DumpExporter
+import com.bistu.allthebistu.data.prefs.AppIconManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -111,6 +113,10 @@ fun ProfileScreen(
     onFontLevelChange: (Int) -> Unit,
     onNicknameChange: (String) -> Unit,
     onWallpaperScrimChange: (Int) -> Unit,
+    /** 当前生效的桌面图标（以系统 alias 状态为准，由 MainActivity 读） */
+    currentAppIcon: AppIconManager.Icon = AppIconManager.Icon.DEFAULT,
+    /** 切换桌面图标 */
+    onAppIconChange: (AppIconManager.Icon) -> Unit = {},
     onLogin: () -> Unit,
     onLogout: () -> Unit,
     /** 打开 API Key 设置抽屉（学习页那张 AI 卡片的「去设置」也走这里） */
@@ -146,6 +152,8 @@ fun ProfileScreen(
             onColorSchemeChange = onColorSchemeChange,
             onFontLevelChange = onFontLevelChange,
             onWallpaperScrimChange = onWallpaperScrimChange,
+            currentAppIcon = currentAppIcon,
+            onAppIconChange = onAppIconChange,
             onBack = { showAppearance = false },
             modifier = modifier
         )
@@ -231,6 +239,13 @@ fun ProfileScreen(
                 title = "诊断日志",
                 trailing = "导出并分享",
                 onClick = { AppLog.share(context) }
+            )
+            // 教务考试 / 超星接口都是逆向的，字段靠猜。接口出错时原文存在
+            // filesDir/ExamDumps、ChaoxingDumps，点这里打包发出去，联调不用抓包
+            ActionRow(
+                title = "接口原始报文",
+                trailing = "导出并分享",
+                onClick = { DumpExporter.share(context) }
             )
         }
 
@@ -941,6 +956,8 @@ private fun AppearanceScreen(
     onColorSchemeChange: (Int) -> Unit,
     onFontLevelChange: (Int) -> Unit,
     onWallpaperScrimChange: (Int) -> Unit,
+    currentAppIcon: AppIconManager.Icon,
+    onAppIconChange: (AppIconManager.Icon) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -992,6 +1009,19 @@ private fun AppearanceScreen(
                 onScrimChange = onWallpaperScrimChange
             )
 
+            // ── 应用图标：切的是 launcher alias，不是重画一张图 ──
+            SurfaceCard {
+                SettingRowTitle("应用图标")
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "桌面上显示的图标，切换后回到桌面才能看到",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(12.dp))
+                AppIconRow(current = currentAppIcon, onSelect = onAppIconChange)
+            }
+
             SurfaceCard {
                 SettingRowTitle("主题模式")
                 Spacer(Modifier.height(8.dp))
@@ -1027,6 +1057,78 @@ private fun AppearanceScreen(
     }
 }
 
+
+/**
+ * 应用图标选择：5 个色块预览横排，选中项加对勾。
+ *
+ * 预览是**手绘色块 + 符号**，不是真的桌面图标——自适应图标在小尺寸下看不清细节，
+ * 而且 Icon 资源没法直接当 Compose 的 Image 画。色块只表达「这一套的主色和形状」，
+ * 真正长什么样回桌面看最准（那里有系统裁好的 mask）。
+ */
+@Composable
+private fun AppIconRow(
+    current: AppIconManager.Icon,
+    onSelect: (AppIconManager.Icon) -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    val items = listOf(
+        AppIconManager.Icon.DEFAULT to Color(0xFF3DDC84),
+        AppIconManager.Icon.BOOK to Color(0xFF1565C0),
+        AppIconManager.Icon.CAP to Color(0xFF4527A0),
+        AppIconManager.Icon.GRID to Color(0xFF00897B),
+        AppIconManager.Icon.STAR to Color(0xFFC2185B),
+    )
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        items.forEach { (icon, color) ->
+            val selected = icon == current
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable { onSelect(icon) },
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(52.dp)
+                        .clip(RoundedCornerShape(13.dp))
+                        .background(color)
+                        .then(
+                            if (selected) Modifier.border(2.dp, colors.primary, RoundedCornerShape(13.dp))
+                            else Modifier
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (selected) {
+                        Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = "已选中",
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    } else {
+                        // 用主色的浅一档做一个小方块，暗示「图标形状不同」
+                        Box(
+                            modifier = Modifier
+                                .size(20.dp)
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(Color.White.copy(alpha = 0.85f))
+                        )
+                    }
+                }
+                Spacer(Modifier.height(5.dp))
+                Text(
+                    text = icon.label,
+                    fontSize = 11.sp,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (selected) colors.primary else colors.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
 
 /** 主题三段选择。比三个 RadioButton 占的纵向空间少一半 */
 @Composable

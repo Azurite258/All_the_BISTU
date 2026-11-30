@@ -1,7 +1,13 @@
 package com.bistu.allthebistu.ui.chaoxing
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,6 +26,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -32,6 +39,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -42,6 +50,7 @@ import androidx.compose.ui.unit.sp
 import com.bistu.allthebistu.data.ExamArrangement
 import com.bistu.allthebistu.data.chaoxing.ChaoxingExam
 import com.bistu.allthebistu.data.chaoxing.ChaoxingWork
+import com.bistu.allthebistu.data.chaoxing.NoticeItem
 import com.bistu.allthebistu.data.chaoxing.SyncReport
 import com.bistu.allthebistu.data.chaoxing.WorkStatus
 import com.bistu.allthebistu.data.examCountdownText
@@ -88,11 +97,15 @@ fun ChaoxingWorksScreen(
     onRefreshJwxtExams: () -> Unit,
     onOpenWork: (ChaoxingWork) -> Unit,
     onOpenExam: (ChaoxingExam) -> Unit,
+    /** 点通知 → 有链接就开内置 WebView */
+    onOpenNotice: (NoticeItem) -> Unit = {},
+    /** 进页面时定位到哪个页签：0 作业 / 1 考试 / 2 通知（学习页「通知未读」点进来用 2） */
+    initialTab: Int = 0,
     modifier: Modifier = Modifier
 ) {
     val colors = MaterialTheme.colorScheme
     val metrics = LocalUiMetrics.current
-    var tab by rememberSaveable { mutableStateOf(0) }
+    var tab by rememberSaveable(initialTab) { mutableStateOf(initialTab.coerceIn(0, 2)) }
     var onlyPending by rememberSaveable { mutableStateOf(true) }
     // 倒计时按分钟走：打开着这一页跨过零点时，「明天」要自己变成「今天」
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
@@ -102,7 +115,11 @@ fun ChaoxingWorksScreen(
             now = System.currentTimeMillis()
         }
     }
-    val busy = if (tab == 0) syncing else jwxtExamsLoading
+    val busy = when (tab) {
+        0 -> syncing
+        1 -> jwxtExamsLoading
+        else -> syncing // 通知跟着超星同步一起刷新
+    }
 
     // 第一次切到「考试」页签时自动拉一次；缓存超过 6 小时也重拉。
     // 不做成「每次进页面都拉」：这个接口要 1~4 个试探请求，没必要每次都打。
@@ -157,9 +174,9 @@ fun ChaoxingWorksScreen(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .clip(RoundedCornerShape(10.dp))
-                    // 「作业」页签刷超星，「考试」页签刷教务考试安排（超星考试另有小按钮）
+                    // 「作业/通知」刷超星，「考试」刷教务（超星考试另有小按钮）
                     .clickable(enabled = !busy) {
-                        if (tab == 0) onSync() else onRefreshJwxtExams()
+                        if (tab == 1) onRefreshJwxtExams() else onSync()
                     }
                     .padding(horizontal = 10.dp, vertical = 8.dp)
             )
@@ -201,6 +218,12 @@ fun ChaoxingWorksScreen(
                 selected = tab == 1,
                 onClick = { tab = 1 }
             )
+            Spacer(Modifier.width(8.dp))
+            TabChip(
+                text = "通知 ${report?.unreadNotices ?: 0}",
+                selected = tab == 2,
+                onClick = { tab = 2 }
+            )
         }
 
         Spacer(Modifier.height(10.dp))
@@ -222,7 +245,7 @@ fun ChaoxingWorksScreen(
                 onOpenWork = onOpenWork
             )
 
-            else -> ExamsList(
+            tab == 1 -> ExamsList(
                 report = report,
                 now = now,
                 exams = jwxtExams,
@@ -234,6 +257,15 @@ fun ChaoxingWorksScreen(
                 onRefreshJwxt = onRefreshJwxtExams,
                 onSyncChaoxing = onSyncExams,
                 onOpenExam = onOpenExam
+            )
+
+            else -> NoticesList(
+                notices = report?.notices.orEmpty(),
+                error = report?.noticeError,
+                loggedIn = loggedIn,
+                syncing = syncing,
+                onSync = onSync,
+                onOpenNotice = onOpenNotice
             )
         }
     }
@@ -404,6 +436,123 @@ private fun StatusChip(status: WorkStatus) {
     )
 }
 
+// ────────────────────────────── 通知 ──────────────────────────────
+
+/**
+ * 学习通信箱的通知列表。
+ *
+ * 未读排前面、同组按发布时间倒序。点一条：有直链就开内置 WebView 看原文，
+ * 没直链就把摘要展开（接口只给截断正文，没有详情接口，不强求全文）。
+ */
+@Composable
+private fun NoticesList(
+    notices: List<NoticeItem>,
+    error: String?,
+    loggedIn: Boolean,
+    syncing: Boolean,
+    onSync: () -> Unit,
+    onOpenNotice: (NoticeItem) -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    val metrics = LocalUiMetrics.current
+    // 未读优先，其次按时间倒序（没解析出时间的排最后）
+    val sorted = remember(notices) {
+        notices.sortedWith(compareByDescending<NoticeItem> { it.unread }
+            .thenByDescending { it.publishedAt })
+    }
+    // 用 index 而不是 notice.id 做展开标识：真实报文里 id 可能为空或重复，
+    // 用 id 会导致「点一条全展开」或 Compose key 冲突崩溃。排序结果按 (unread, time) 稳定，
+    // 同一批数据里 index 是可复现的
+    var expandedIndex by rememberSaveable { mutableStateOf(-1) }
+
+    if (sorted.isEmpty()) {
+        HintCard(
+            title = if (syncing) "正在读通知…" else if (!loggedIn) "还没登录学习通" else "没有通知",
+            body = error ?: if (!loggedIn) "登录学习通后，同步时会一起把通知读进来" else "点右上角「同步」拉一次",
+            onClick = if (syncing || !loggedIn) null else onSync
+        )
+        return
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = metrics.pagePadding,
+            end = metrics.pagePadding,
+            bottom = 40.dp
+        ),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        itemsIndexed(sorted, key = { index, _ -> "notice#$index" }) { index, notice ->
+            val expanded = expandedIndex == index
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .styleCard()
+                    .clickable {
+                        if (notice.url != null) onOpenNotice(notice)
+                        else expandedIndex = if (expanded) -1 else index
+                    }
+                    .padding(horizontal = 14.dp, vertical = 12.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (notice.unread) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(colors.primary)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Text(
+                        text = notice.title.ifBlank { "（无标题通知）" },
+                        fontSize = 13.5.sp,
+                        fontWeight = if (notice.unread) FontWeight.SemiBold else FontWeight.Medium,
+                        color = colors.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                val meta = listOfNotNull(
+                    notice.sender.takeIf { it.isNotBlank() },
+                    notice.timeText.takeIf { it.isNotBlank() }
+                ).joinToString(" · ")
+                if (meta.isNotBlank()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = meta,
+                        fontSize = 11.sp,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (notice.summary.isNotBlank()) {
+                    Spacer(Modifier.height(5.dp))
+                    Text(
+                        text = notice.summary,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                        color = colors.onSurfaceVariant,
+                        maxLines = if (expanded) Int.MAX_VALUE else 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (notice.url != null) {
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        text = "点开看原文 →",
+                        fontSize = 11.sp,
+                        color = colors.primary
+                    )
+                }
+            }
+        }
+    }
+}
+
 // ────────────────────────────── 考试 ──────────────────────────────
 
 /**
@@ -430,9 +579,15 @@ private fun ExamsList(
     val metrics = LocalUiMetrics.current
     val chaoxingExams = report?.sortedExams.orEmpty()
 
-    // 已考完的排到最后：考试周里最有用的信息是「下一场是什么」
-    val upcoming = exams.filterNot { it.isFinished(now) }.sortedWith(compareBy { it.startAt })
-    val finished = exams.filter { it.isFinished(now) }.sortedByDescending { it.startAt }
+    // 已考完的排到最后：考试周里最有用的信息是「下一场是什么」。
+    // remember 按 (exams, now) 缓存：同一次数据 + 同一个 30 秒时间片内重组（如切页签、
+    // 通知展开）不再重复 filter+sort；now 一变（跨过收卷时刻）才重算
+    val upcoming = remember(exams, now) {
+        exams.filterNot { it.isFinished(now) }.sortedWith(compareBy { it.startAt })
+    }
+    val finished = remember(exams, now) {
+        exams.filter { it.isFinished(now) }.sortedByDescending { it.startAt }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -559,19 +714,47 @@ private fun ExamsList(
     }
 }
 
-/** 一张教务考试卡：课程 + 类型 + 倒计时 + 时间 + 考场座位 + 备注 */
+/**
+ * 一张教务考试卡：课程 + 类型 + 倒计时 + 时间 + 考场座位 + 备注。
+ *
+ * 交互：点一下复制「课程·时间·考场座位」（群里发/记备忘最常用），
+ * 长按复制整条（含备注）。日历、复习资料都用得上。
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ExamCard(exam: ExamArrangement, now: Long) {
     val colors = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    // 倒计时文案算一次复用：soon 判定和正文各算一遍是纯浪费（每 30 秒全列表重算）
+    val countdown = examCountdownText(exam.startAt, exam.endAt, now)
     val finished = exam.isFinished(now)
-    val soon = exam.hasTime && !finished &&
-        examCountdownText(exam.startAt, exam.endAt, now).startsWith("今天")
+    val soon = exam.hasTime && !finished && countdown.startsWith("今天")
     val place = examPlaceText(exam.room, exam.seatNo)
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .styleCard()
+            .combinedClickable(
+                onClick = {
+                    val text = listOfNotNull(
+                        exam.courseName,
+                        examWhenText(exam.startAt, exam.endAt, exam.timeText).takeIf { it.isNotBlank() },
+                        place.takeIf { it.isNotBlank() }
+                    ).joinToString(" · ")
+                    copyText(context, text, "已复制考试信息")
+                },
+                onLongClick = {
+                    val text = listOfNotNull(
+                        exam.courseName,
+                        exam.examType.takeIf { it.isNotBlank() },
+                        examWhenText(exam.startAt, exam.endAt, exam.timeText).takeIf { it.isNotBlank() },
+                        place.takeIf { it.isNotBlank() },
+                        exam.note.takeIf { it.isNotBlank() }
+                    ).joinToString("\n")
+                    copyText(context, text, "已复制完整考试信息")
+                }
+            )
             .padding(horizontal = 14.dp, vertical = 12.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -606,7 +789,7 @@ private fun ExamCard(exam: ExamArrangement, now: Long) {
         // 倒计时单独一行，字号最大 —— 用户就是要一眼看到「还有几天」
         Row(verticalAlignment = Alignment.Bottom) {
             Text(
-                text = examCountdownText(exam.startAt, exam.endAt, now),
+                text = countdown,
                 fontSize = 17.sp,
                 fontWeight = FontWeight.Bold,
                 color = when {
@@ -675,6 +858,16 @@ private fun shortTime(at: Long): String {
     val t = Instant.ofEpochMilli(at).atZone(zone)
     val today = Instant.ofEpochMilli(System.currentTimeMillis()).atZone(zone).toLocalDate()
     return if (t.toLocalDate() == today) t.format(CLOCK) else t.format(DATE_CLOCK)
+}
+
+/** 复制文本到剪贴板并给个 Toast；Android 13+ 系统自己也会弹「已复制」气泡 */
+private fun copyText(context: Context, text: String, message: String) {
+    if (text.isBlank()) return
+    runCatching {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText("exam", text))
+        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+    }
 }
 
 // ────────────────────────────── 小件 ──────────────────────────────

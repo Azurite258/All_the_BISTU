@@ -63,6 +63,20 @@ class ChaoxingReportCodecTest {
                 url = "https://mooc1.chaoxing.com/exam/1"
             )
         ),
+        notices = listOf(
+            NoticeItem(
+                id = "n1",
+                title = "作业提醒",
+                summary = "请交高数作业",
+                sender = "王老师",
+                timeText = "2026-11-28 10:30",
+                publishedAt = 1_700_000_000_000L,
+                unread = true,
+                url = "https://notice.chaoxing.com/x/1"
+            ),
+            // 没有 id / url 的条目：编解码不能把它变成 null 或丢字段
+            NoticeItem(title = "系统通知", unread = false)
+        ),
         log = listOf("课程：22 门")
     )
 
@@ -88,6 +102,16 @@ class ChaoxingReportCodecTest {
         assertEquals("拿不到作业令牌 workEnc", restored.courses[1].error)
         assertEquals(1, restored.exams.size)
         assertEquals(1_700_407_200_000L, restored.exams[0].endAt)
+
+        // 通知条目：字段多、可空项多，最容易在编解码里悄悄丢
+        assertEquals(2, restored.notices.size)
+        assertEquals("n1", restored.notices[0].id)
+        assertEquals("请交高数作业", restored.notices[0].summary)
+        assertEquals(1_700_000_000_000L, restored.notices[0].publishedAt)
+        assertTrue(restored.notices[0].unread)
+        assertEquals("https://notice.chaoxing.com/x/1", restored.notices[0].url)
+        assertEquals("", restored.notices[1].id)
+        assertNull(restored.notices[1].url)
     }
 
     @Test

@@ -73,13 +73,79 @@
             android:exported="true"
             android:label="@string/app_name"
             android:theme="@style/Theme.Study1"
-            android:windowSoftInputMode="adjustResize">
+            android:windowSoftInputMode="adjustResize" />
+
+        <!--
+          自定义图标（我的 → 外观 → 应用图标）：
+          launcher 入口放在 activity-alias 上，切换时只 enable 一个、disable 其余，
+          MainActivity 本身永远 enabled —— 否则一旦全部 alias 都禁用，桌面就没图标了。
+          默认别名 default 常驻 enabled，保证任何情况下至少有一个入口。
+        -->
+        <activity-alias
+            android:name=".LauncherDefault"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="@string/app_name"
+            android:roundIcon="@mipmap/ic_launcher_round"
+            android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
-
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-        </activity>
+        </activity-alias>
+        <activity-alias
+            android:name=".LauncherBook"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_book"
+            android:label="@string/app_name"
+            android:roundIcon="@mipmap/ic_launcher_book"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".LauncherCap"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_cap"
+            android:label="@string/app_name"
+            android:roundIcon="@mipmap/ic_launcher_cap"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".LauncherGrid"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_grid"
+            android:label="@string/app_name"
+            android:roundIcon="@mipmap/ic_launcher_grid"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".LauncherStar"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_star"
+            android:label="@string/app_name"
+            android:roundIcon="@mipmap/ic_launcher_star"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
 
         <!-- 原生登录页（CAS + SM2） -->
         <activity

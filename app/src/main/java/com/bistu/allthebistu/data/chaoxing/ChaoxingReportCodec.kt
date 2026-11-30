@@ -28,6 +28,24 @@ object ChaoxingReportCodec {
         report.noticeError?.let { root.put("noticeError", it) }
         report.examError?.let { root.put("examError", it) }
 
+        // 通知条目：老缓存没有这个字段，读出来就是空列表，界面显示「点同步看通知」
+        val notices = JSONArray()
+        report.notices.forEach { n ->
+            notices.put(
+                JSONObject().apply {
+                    put("id", n.id)
+                    put("title", n.title)
+                    put("summary", n.summary)
+                    put("sender", n.sender)
+                    put("timeText", n.timeText)
+                    put("publishedAt", n.publishedAt)
+                    put("unread", n.unread)
+                    n.url?.let { put("url", it) }
+                }
+            )
+        }
+        root.put("notices", notices)
+
         val courses = JSONArray()
         report.courses.forEach { result ->
             val c = JSONObject()
@@ -130,12 +148,29 @@ object ChaoxingReportCodec {
             )
         }
 
+        val notices = ArrayList<NoticeItem>()
+        val noticeArray = root.optJSONArray("notices") ?: JSONArray()
+        for (i in 0 until noticeArray.length()) {
+            val n = noticeArray.optJSONObject(i) ?: continue
+            notices += NoticeItem(
+                id = n.optString("id", ""),
+                title = n.optString("title", ""),
+                summary = n.optString("summary", ""),
+                sender = n.optString("sender", ""),
+                timeText = n.optString("timeText", ""),
+                publishedAt = n.optLong("publishedAt", 0L),
+                unread = n.optBoolean("unread", false),
+                url = n.optString("url", "").takeIf { it.isNotBlank() }
+            )
+        }
+
         return SyncReport(
             startedAt = root.optLong("startedAt", 0L),
             finishedAt = root.optLong("finishedAt", 0L),
             courses = courses,
             fatal = root.optString("fatal", "").takeIf { it.isNotBlank() },
             unreadNotices = if (root.has("unreadNotices") && !root.isNull("unreadNotices")) root.optInt("unreadNotices") else null,
+            notices = notices,
             noticeError = root.optString("noticeError", "").takeIf { it.isNotBlank() },
             exams = exams,
             examError = root.optString("examError", "").takeIf { it.isNotBlank() }

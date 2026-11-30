@@ -81,6 +81,27 @@ data class ChaoxingExam(
     val url: String? = null,
 )
 
+/**
+ * 一条通知（学习通信箱）。
+ *
+ * 字段来源没有官方文档，是从列表 JSON 里按常见键名兜底取的；
+ * 缺字段就留空，界面上不显示那一块，绝不能因为某个键名变了就整条丢掉。
+ */
+data class NoticeItem(
+    val id: String = "",
+    val title: String = "",
+    /** 正文摘要（接口可能只给截断的正文，没有详情接口时不强求全文） */
+    val summary: String = "",
+    val sender: String = "",
+    /** 发布时间的原始文本，如 "2026-11-28 10:30" 或毫秒时间戳字符串 */
+    val timeText: String = "",
+    /** 解析出来的时间戳；0 = 时间格式没认出来 */
+    val publishedAt: Long = 0L,
+    val unread: Boolean = false,
+    /** 通知详情直链（有就用内置 WebView 打开，没有就只展示摘要） */
+    val url: String? = null,
+)
+
 /** 通知列表的一页（学习通信箱 = 超星「通知中心」） */
 data class NoticePage(
     /** 这一页拿到几条 */
@@ -89,6 +110,8 @@ data class NoticePage(
     val unread: Int,
     /** 翻下一页要带回去的游标 */
     val lastGetId: String = "",
+    /** 这一页的通知条目（只数未读时不用，列表页要用） */
+    val items: List<NoticeItem> = emptyList(),
 )
 
 /** 一次完整同步的结果，直接喂给学习页卡片 */
@@ -100,6 +123,8 @@ data class SyncReport(
     val log: List<String> = emptyList(),
     /** 学习通信箱未读通知数；null = 没拉到（接口挂了 / 没登录），界面显示「—」 */
     val unreadNotices: Int? = null,
+    /** 通知条目（最多 [ChaoxingApi.MAX_NOTICE_PAGES] 页），供通知列表页展示 */
+    val notices: List<NoticeItem> = emptyList(),
     /** 通知拉取失败的简短原因，不含在 fatal 里——通知失败不该否定作业结果 */
     val noticeError: String? = null,
     /** 考试（单独一趟拉取，见 ChaoxingApi.fetchExamsFor） */

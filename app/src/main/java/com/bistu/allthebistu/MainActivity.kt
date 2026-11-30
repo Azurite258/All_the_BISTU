@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModelProvider
 import com.bistu.allthebistu.data.Source
 import com.bistu.allthebistu.data.prefs.AppFontScale
+import com.bistu.allthebistu.data.prefs.AppIconManager
 import com.bistu.allthebistu.data.prefs.AppSettings
 import com.bistu.allthebistu.data.ai.PlanDraft
 import com.bistu.allthebistu.data.event.EventStore
@@ -219,8 +220,13 @@ private fun AppRoot(
     var chaoxingExamSyncing by remember { mutableStateOf(false) }
     var chaoxingProgress by remember { mutableStateOf("") }
     var chaoxingReport by remember { mutableStateOf<SyncReport?>(null) }
-    // 作业/考试清单二级页
+    // 作业/考试/通知清单二级页；worksInitialTab 决定进去落在哪个页签
     var showWorks by rememberSaveable { mutableStateOf(false) }
+    var worksInitialTab by rememberSaveable { mutableStateOf(0) }
+    fun openWorks(tab: Int) {
+        worksInitialTab = tab
+        showWorks = true
+    }
 
     // 先把上次同步结果顶上去：进程被系统回收、手机重启之后，
     // 卡片不该退回「—」再让人干等二三十秒
@@ -245,6 +251,9 @@ private fun AppRoot(
     var showAiPlan by rememberSaveable { mutableStateOf(false) }
     // 滑块去抖任务：拖动时每跨一档都会回调，不能每次都写库 + 重排闹钟
     var advanceJob by remember { mutableStateOf<Job?>(null) }
+
+    // 桌面图标：以系统 alias 状态为准（用户也可能在别处改），不用 SharedPreferences 存一份
+    var appIcon by remember { mutableStateOf(AppIconManager.current(context)) }
 
     /** 跳转登录页（登录成功后 AuthHolder 会变，下面的 LaunchedEffect 会自动刷新课表） */
     fun openLogin() {
@@ -328,6 +337,7 @@ private fun AppRoot(
             chaoxingSyncing = true
             chaoxingProgress = "准备中…"
             val previousExams = chaoxingReport?.exams.orEmpty()
+            val previousNotices = chaoxingReport?.notices.orEmpty()
             val fresh = runCatching {
                 chaoxingApi.syncAll { text -> chaoxingProgress = text }
             }.getOrElse { e ->
@@ -347,12 +357,26 @@ private fun AppRoot(
                 return@launch
             }
 
-            // 考试是单独一趟拉的，刷新作业时别把它清了
-            val merged = if (fresh.exams.isEmpty() && previousExams.isNotEmpty()) {
-                fresh.copy(exams = previousExams, examError = chaoxingReport?.examError)
-            } else {
-                fresh
-            }
+            // 考试和通知都是独立一趟拉的，失败时别把上次缓存清掉。
+            // 注意区分「没拉到」和「确实没有」：
+            //  - 考试：syncAll 从不拉考试，exams 必空 → 有旧缓存就保留
+            //  - 通知：noticeError != null 才是失败；空列表 + 无错误 = 真没通知，该显示空
+            val noticeFailed = fresh.noticeError != null
+            val merged = fresh.copy(
+                exams = if (fresh.exams.isEmpty()) previousExams else fresh.exams,
+                examError = if (fresh.exams.isEmpty()) chaoxingReport?.examError else fresh.examError,
+                notices = if (noticeFailed && previousNotices.isNotEmpty()) previousNotices else fresh.notices,
+                unreadNotices = if (noticeFailed && previousNotices.isNotEmpty()) {
+                    chaoxingReport?.unreadNotices
+                } else {
+                    fresh.unreadNotices
+                },
+                noticeError = if (noticeFailed && previousNotices.isNotEmpty()) {
+                    "通知这次没拉到，显示上次结果"
+                } else {
+                    fresh.noticeError
+                },
+            )
             chaoxingReport = merged
             withContext(Dispatchers.IO) { chaoxingStore.save(merged) }
             // 作业表变了 → 提醒跟着重排（交掉的会自动剔除）
@@ -524,7 +548,8 @@ private fun AppRoot(
                         awaitingChaoxingLogin = true
                         ChaoxingLoginActivity.start(context)
                     },
-                    onOpenWorks = { showWorks = true },
+                    onOpenWorks = { openWorks(0) },
+                    onOpenNotices = { openWorks(2) },
                     chaoxingLoggedIn = chaoxingLoggedIn,
                     chaoxingSyncing = chaoxingSyncing,
                     chaoxingProgress = chaoxingProgress,
@@ -542,6 +567,19 @@ private fun AppRoot(
                     onNicknameChange = { name -> scope.launch { settingsStore.setNickname(name) } },
                     onWallpaperScrimChange = { v ->
                         scope.launch { settingsStore.setWallpaperScrim(v) }
+                    },
+                    currentAppIcon = appIcon,
+                    onAppIconChange = { icon ->
+                        if (icon != appIcon) {
+                            // 切 alias 会重建桌面图标，部分 launcher 会顺带把 App 进程收掉，
+                            // 所以不 scope.launch —— 这是同步系统调用，必须当场做完
+                            if (AppIconManager.apply(context, icon)) {
+                                appIcon = icon
+                                toast(context, "已切换，回桌面看新图标")
+                            } else {
+                                toast(context, "切换失败，这台设备可能限制了桌面图标修改")
+                            }
+                        }
                     },
                     onLogin = { openLogin() },
                     onLogout = { viewModel.logout() },
@@ -640,7 +678,13 @@ private fun AppRoot(
                     val url = ChaoxingWebActivity.normalizeUrl(exam.url)
                     if (url == null) toast(context, "这场考试没有入口链接（接口里没给）")
                     else ChaoxingWebActivity.start(context, url, exam.title)
-                }
+                },
+                onOpenNotice = { notice ->
+                    val url = ChaoxingWebActivity.normalizeUrl(notice.url)
+                    if (url == null) toast(context, "这条通知没有详情链接")
+                    else ChaoxingWebActivity.start(context, url, notice.title)
+                },
+                initialTab = worksInitialTab
             )
         }
 

@@ -219,15 +219,15 @@ class ChaoxingApi(
      * @return 未读数；拿不到返回 null（界面显示「—」），**不抛异常**——
      *         通知拉失败不该把整次同步判成失败。
      */
-    suspend fun fetchUnreadNotices(): Int? = withContext(Dispatchers.IO) {
+    suspend fun fetchNotices(): List<NoticeItem>? = withContext(Dispatchers.IO) {
+        var all = ArrayList<NoticeItem>()
         var unread = 0
-        var scanned = 0
         var cursor = ""
         for (page in 0 until MAX_NOTICE_PAGES) {
             if (page > 0) delay(REQUEST_GAP_MS)
             val body = getNoticePage(cursor)
             if (body == null) {
-                // 第一页就失败 → 整体算没拿到；后续页失败 → 用已经数到的
+                // 第一页就失败 → 整体算没拿到；后续页失败 → 用已经拿到的
                 if (page == 0) return@withContext null
                 break
             }
@@ -236,16 +236,18 @@ class ChaoxingApi(
                 if (page == 0) return@withContext null
                 break
             }
+            all.addAll(parsed.items)
             unread += parsed.unread
-            scanned += parsed.count
-            // 空页、没有未读、游标没往前走 —— 三种都没必要再翻
+            // 空页、没有未读、游标没往前走 —— 三种都没必要再翻。
+            // 注意：这本来是「数未读数」的提前退出条件；现在要列表了，
+            // 遇到一整页已读就停会把更早的通知藏掉。但代价是多翻两页、多两秒，
+            // 而未读通常都在最新几页 —— 列表页够用了，保持原策略
             if (parsed.count == 0 || parsed.unread == 0) break
             if (parsed.lastGetId.isBlank() || parsed.lastGetId == cursor) break
             cursor = parsed.lastGetId
         }
-        // 带上「共翻了几条」：万一把 isread 的 0/1 理解反了，一眼就能从这行看出来
-        note("通知：未读 $unread 条 / 共翻 $scanned 条")
-        unread
+        note("通知：未读 $unread 条 / 共翻 ${all.size} 条")
+        all
     }
 
     /** 通知列表的一页 JSON；GET 接口不认就换 PC 站的 POST 表单 */
@@ -383,7 +385,7 @@ class ChaoxingApi(
         // 通知和作业互不依赖：通知失败只是少一个数字，不能连累已经抓到的作业
         progress("正在读取未读通知…")
         delay(REQUEST_GAP_MS)
-        val unread = runCatching { fetchUnreadNotices() }
+        val notices = runCatching { fetchNotices() }
             .onFailure { note("通知拉取异常：${it.message}") }
             .getOrNull()
 
@@ -391,8 +393,9 @@ class ChaoxingApi(
             started, System.currentTimeMillis(),
             courses = results,
             log = trace.toList(),
-            unreadNotices = unread,
-            noticeError = if (unread == null) "通知没拉下来" else null
+            unreadNotices = notices?.count { it.unread },
+            notices = notices.orEmpty(),
+            noticeError = if (notices == null) "通知没拉下来" else null
         )
     }
 

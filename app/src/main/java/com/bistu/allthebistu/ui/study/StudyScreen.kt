@@ -69,8 +69,10 @@ fun StudyScreen(
     onOpenChaoxing: () -> Unit = {},
     /** 长按卡片 → 重新登录（换号 / 重新登一次） */
     onReloginChaoxing: () -> Unit = {},
-    /** 点卡片上的「查看全部」→ 打开作业/考试清单页 */
+    /** 点卡片上的「查看全部」→ 打开作业/考试/通知清单页 */
     onOpenWorks: () -> Unit = {},
+    /** 点「通知未读」数字 → 打开清单页的通知页签 */
+    onOpenNotices: () -> Unit = {},
     /** 超星是否已登录（决定卡片副标题） */
     chaoxingLoggedIn: Boolean = false,
     /** 正在同步（卡片显示进度、点不动） */
@@ -170,7 +172,8 @@ fun StudyScreen(
                     syncing = chaoxingSyncing,
                     syncProgress = chaoxingProgress,
                     chaoxing = chaoxingReport,
-                    onClick = onOpenChaoxing
+                    onClick = onOpenChaoxing,
+                    onOpenNotices = onOpenNotices
                 )
 
                 Spacer(Modifier.height(LocalUiMetrics.current.cardGap))
@@ -287,7 +290,8 @@ private fun SemesterOverviewCard(
     syncing: Boolean,
     syncProgress: String,
     chaoxing: SyncReport?,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onOpenNotices: () -> Unit = {}
 ) {
     val colors = MaterialTheme.colorScheme
     val barProgress = (week.toFloat() / totalWeeks.coerceAtLeast(1)).coerceIn(0f, 1f)
@@ -349,7 +353,9 @@ private fun SemesterOverviewCard(
                 value = statText(syncing, unread),
                 unit = if (unread == null || syncing) "" else "条",
                 label = "通知未读",
-                modifier = Modifier.weight(1f)
+                // 整张卡是 clickable 的，这里嵌套一层：子级 clickable 先消费事件，
+                // 点数字进通知列表，点卡片其他地方还是原来的同步
+                modifier = Modifier.weight(1f).clickable(enabled = !syncing, onClick = onOpenNotices)
             )
         }
 

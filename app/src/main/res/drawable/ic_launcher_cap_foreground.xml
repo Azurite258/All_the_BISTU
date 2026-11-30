@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 学士帽：菱帽顶 + 帽檐 + 流苏 -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,32 L80,44 L54,56 L28,44 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M40,52 L40,62 C40,62 46,70 54,70 C62,70 68,62 68,62 L68,52 L54,59 Z" />
+    <path
+        android:fillColor="#E1BEE7"
+        android:pathData="M80,44 L82,66"
+        android:strokeColor="#E1BEE7"
+        android:strokeWidth="2" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M82,66 m-3,0 a3,3 0 1,0 6,0 a3,3 0 1,0 -6,0" />
+</vector>

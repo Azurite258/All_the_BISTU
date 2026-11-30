@@ -263,6 +263,49 @@ class ChaoxingParsersTest {
         assertNull(ChaoxingParsers.parseNoticePage("""{"data":{}}"""))
         assertNull(ChaoxingParsers.parseNoticePage("<html>login</html>"))
     }
+
+    @Test
+    fun `通知条目字段能提出来_正文去掉HTML标签`() {
+        val json = """{"data":{"notices":{"list":[
+            {"id":"n1","title":"作业提醒","content":"<p>请交<b>高数</b>作业</p>","publisher":"王老师",
+             "createTime":"2026-11-28 10:30","isread":0,"url":"https://notice.chaoxing.com/x/1"},
+            {"noticeId":"n2","subject":"已读通知","summary":"纯文本","sender":"李老师",
+             "time":1764300000000,"isRead":1}
+        ]}}}"""
+        val page = ChaoxingParsers.parseNoticePage(json)!!
+        assertEquals(2, page.items.size)
+        assertEquals(1, page.unread)
+        with(page.items[0]) {
+            assertEquals("n1", id)
+            assertEquals("作业提醒", title)
+            assertEquals("请交高数作业", summary)
+            assertEquals("王老师", sender)
+            assertTrue(unread)
+            assertTrue(publishedAt > 0L)
+            assertEquals("https://notice.chaoxing.com/x/1", url)
+        }
+        with(page.items[1]) {
+            assertEquals("n2", id)
+            assertEquals("已读通知", title)
+            assertFalse(unread)
+            assertTrue(publishedAt > 0L)
+        }
+    }
+
+    @Test
+    fun `通知时间支持秒_ms_日期_认不出来归零`() {
+        val json = """{"data":{"list":[
+            {"title":"a","createTime":"1764300000","isread":1},
+            {"title":"b","createTime":"1764300000000","isread":1},
+            {"title":"c","createTime":"2026/11/28 10:30","isread":1},
+            {"title":"d","createTime":"另行通知","isread":1}
+        ]}}"""
+        val page = ChaoxingParsers.parseNoticePage(json)!!
+        assertTrue(page.items[0].publishedAt in 1764300000000L..1764300000999L)
+        assertTrue(page.items[1].publishedAt > 1_000_000_000_000L)
+        assertTrue(page.items[2].publishedAt > 0L)
+        assertEquals(0L, page.items[3].publishedAt)
+    }
     // ────────────────── 考试 ──────────────────
 
     @Test

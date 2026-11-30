@@ -140,15 +140,74 @@ object ChaoxingParsers {
         val list = notices.optJSONArray("list") ?: return null
 
         var unread = 0
+        val items = ArrayList<NoticeItem>(list.length())
         for (i in 0 until list.length()) {
             val item = list.optJSONObject(i) ?: continue
-            if (isUnread(item)) unread++
+            val isUnread = isUnread(item)
+            if (isUnread) unread++
+            items += parseNoticeItem(item, isUnread)
         }
         return NoticePage(
             count = list.length(),
             unread = unread,
-            lastGetId = notices.optString("lastGetId", "")
+            lastGetId = notices.optString("lastGetId", ""),
+            items = items
         )
+    }
+
+    /**
+     * 单条通知→[NoticeItem]。键名按学习通各端常见写法兜底：
+     * 标题 `title/subject/name`、正文 `content/body/summary/description`、
+     * 发布人 `publisher/sender/teacherName/createUserName`、
+     * 时间 `createTime/createdAt/publishTime/time/date`（字符串或毫秒时间戳）、
+     * 链接 `url/link/detailUrl`。
+     *
+     * 没验证过真实报文，所以一条都别丢：字段认不出来就留空，界面自己兜底显示。
+     */
+    private fun parseNoticeItem(o: JSONObject, unread: Boolean): NoticeItem {
+        val rawTime = pickString(o, "createTime", "createdAt", "publishTime", "publishedAt", "time", "date", "createTimeStr")
+        return NoticeItem(
+            id = pickString(o, "id", "noticeId", "nid"),
+            title = pickString(o, "title", "subject", "name", "noticeTitle"),
+            summary = pickString(o, "content", "body", "summary", "description", "abstract", "intro")
+                .let { runCatching { Jsoup.parse(it).text() }.getOrDefault(it) }, // 正文常带 HTML 标签
+            sender = pickString(o, "publisher", "sender", "teacherName", "createUserName", "userName", "fromName"),
+            timeText = rawTime,
+            publishedAt = parseNoticeTime(rawTime),
+            unread = unread,
+            url = pickString(o, "url", "link", "detailUrl", "jumpUrl").takeIf { it.isNotBlank() }
+        )
+    }
+
+    /** 从几个候选键里取第一个非空字符串（数字/布尔也转字符串） */
+    private fun pickString(o: JSONObject, vararg keys: String): String {
+        for (key in keys) {
+            val raw = o.opt(key) ?: continue
+            val s = raw.toString().trim()
+            if (s.isNotBlank() && s != "null") return s
+        }
+        return ""
+    }
+
+    /** 通知时间：毫秒时间戳 / 秒时间戳 / `yyyy-MM-dd HH:mm[:ss]` / `yyyy/MM/dd` */
+    private fun parseNoticeTime(raw: String): Long {
+        if (raw.isBlank()) return 0L
+        val digits = raw.filter { it.isDigit() }
+        if (digits.length in 10..13 && digits == raw) {
+            val n = digits.toLongOrNull() ?: return 0L
+            // 10 位是秒，13 位是毫秒
+            return if (digits.length == 10) n * 1000L else n
+        }
+        val normalized = raw.trim().replace('/', '-').replace('T', ' ')
+        val dateTime = runCatching {
+            when (normalized.length) {
+                10 -> LocalDateTime.parse("${normalized} 00:00", java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+                16 -> LocalDateTime.parse(normalized, java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+                19 -> LocalDateTime.parse(normalized, java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
+                else -> null
+            }
+        }.getOrNull()
+        return dateTime?.atZone(ZoneId.systemDefault())?.toInstant()?.toEpochMilli() ?: 0L
     }
 
     /**

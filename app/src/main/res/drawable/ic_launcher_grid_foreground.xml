@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 课表网格：圆角外框 + 两横两竖（用 stroke 画，避免 fillType 挖空的兼容问题） -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M35,34h38a1,1 0 0,1 1,1v38a1,1 0 0,1 -1,1h-38a1,1 0 0,1 -1,-1v-38a1,1 0 0,1 1,-1z"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="3" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M34,47h40 M34,60h40 M47.5,35v38 M61,35v38"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2.5" />
+</vector>

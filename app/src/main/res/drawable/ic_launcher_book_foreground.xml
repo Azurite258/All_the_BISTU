@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 打开的书：左右两页 + 中缝 -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,40c-6,-5 -14,-7 -22,-6v30c8,-1 16,1 22,6z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,40c6,-5 14,-7 22,-6v30c-8,-1 -16,1 -22,6z" />
+    <path
+        android:fillColor="#B3E5FC"
+        android:pathData="M53,40h2v30h-2z" />
+</vector>
