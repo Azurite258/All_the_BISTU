@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,11 +51,9 @@ fun ChaoxingEntryCard(
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
-    val pending = report?.courses
-        ?.flatMap { it.works }
-        ?.filter { it.status == WorkStatus.PENDING }
-        ?.sortedBy { it.dueAt ?: Long.MAX_VALUE }
-        .orEmpty()
+    val pending = remember(report, loggedIn) {
+        if (loggedIn) report?.pendingWorks.orEmpty() else emptyList()
+    }
 
     Column(
         modifier = modifier
@@ -101,7 +100,7 @@ fun ChaoxingEntryCard(
         )
 
         // 待交作业直接列在这张卡上，最多 3 条（再多就不该塞在卡片里了）
-        if (!syncing && pending.isNotEmpty()) {
+        if (loggedIn && !syncing && pending.isNotEmpty()) {
             Spacer(Modifier.height(9.dp))
             pending.take(3).forEach { work ->
                 Row(

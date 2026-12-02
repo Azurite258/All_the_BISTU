@@ -169,6 +169,7 @@ object AuthHolder {
     // 看着像「用一会儿就变慢/刷不出来」，实际是每次都在重走一遍换票链。
 
     private val persistHandler by lazy { Handler(Looper.getMainLooper()) }
+    private val persistExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
     private var persistScheduled = false
 
     /** 给 [BistuAuth] 挂上「Cookie 一变就落盘」的监听 */
@@ -190,7 +191,7 @@ object AuthHolder {
         }
         persistHandler.postDelayed({
             synchronized(this) { persistScheduled = false }
-            persist()
+            persistExecutor.execute { persist() }
         }, PERSIST_DEBOUNCE_MS)
     }
 
@@ -258,6 +259,11 @@ object AuthHolder {
 
     /** 退出登录：清内存 + 清磁盘 */
     fun clear(context: Context? = null) {
+        // 先取消未执行的防抖落盘，防止退出瞬间又把旧会话写回磁盘
+        synchronized(this) {
+            persistHandler.removeCallbacksAndMessages(null)
+            persistScheduled = false
+        }
         // 先摘掉监听：否则 clearCookies() 会触发一次「变更落盘」，
         // 在退出流程里多写一遍盘（而且是在会话刚被清空之后）
         auth?.onCookiesChanged = null
@@ -546,6 +552,8 @@ fun NativeLoginScreen(
                                     )
                                 }
                             }
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
                         } catch (e: Exception) {
                             addLog("❌ 异常: ${e.javaClass.simpleName}: ${e.message}")
                             AppLog.e("NativeLogin", "登录异常", e)

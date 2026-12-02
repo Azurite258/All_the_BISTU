@@ -1,6 +1,7 @@
 package com.bistu.allthebistu.data.chaoxing
 
 import com.bistu.allthebistu.data.log.AppLog
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -8,6 +9,7 @@ import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.FormBody
 import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -39,7 +41,19 @@ class ChaoxingApi(
 ) {
 
     /** 本次进程只转储一份考试页，避免 22 门课存 22 个文件 */
-    private var examDumped = false
+    private val examDumped = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    @Volatile
+    private var lastSessionFingerprint: String = ""
+
+    private fun ensureSessionIsolation() {
+        val current = session.sessionFingerprint()
+        if (current != lastSessionFingerprint) {
+            runtimeCookies.clear()
+            examDumped.set(false)
+            lastSessionFingerprint = current
+        }
+    }
 
     /**
      * Cookie 罐子——**这个不能省**。
@@ -51,10 +65,11 @@ class ChaoxingApi(
      *
      * 读取顺序：磁盘里按域名存的 Cookie 串 → 本次同步过程中服务端 Set-Cookie 的增量。
      */
-    private val runtimeCookies = LinkedHashMap<String, MutableMap<String, String>>()
+    private val runtimeCookies = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.ConcurrentHashMap<String, String>>()
 
     private val cookieJar = object : CookieJar {
         override fun loadForRequest(url: HttpUrl): List<Cookie> {
+            ensureSessionIsolation()
             val host = url.host
             val merged = LinkedHashMap<String, String>()
             parseCookieHeader(session.cookieHeaderFor(host), merged)
@@ -69,7 +84,8 @@ class ChaoxingApi(
 
         override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
             if (cookies.isEmpty()) return
-            val slot = runtimeCookies.getOrPut(url.host) { LinkedHashMap() }
+            ensureSessionIsolation()
+            val slot = runtimeCookies.computeIfAbsent(url.host) { java.util.concurrent.ConcurrentHashMap() }
             cookies.forEach { slot[it.name] = it.value }
         }
     }
@@ -90,24 +106,38 @@ class ChaoxingApi(
         .cookieJar(cookieJar)
         .build()
 
-    /** 单次同步的诊断日志，直接展示在诊断页 */
-    private val trace = mutableListOf<String>()
+    /** 单次同步的诊断日志（线程安全） */
+    private val trace = java.util.Collections.synchronizedList(mutableListOf<String>())
 
     private fun note(line: String) {
-        trace += line
+        trace.add(line)
         log(line)
     }
+
+    /**
+     * 取当前日志快照。
+     *
+     * `Collections.synchronizedList` 只保证单次操作安全，`toList()` 是**遍历**，
+     * 必须自己持锁，否则并发 `note()` 时可能抛 ConcurrentModificationException。
+     */
+    private fun traceSnapshot(): List<String> = synchronized(trace) { trace.toList() }
 
     // ────────────────────────────── 课程 ──────────────────────────────
 
     suspend fun fetchCourses(): List<ChaoxingCourse> = withContext(Dispatchers.IO) {
         val fromChannel = runCatching { fetchCoursesFromChannel() }
-            .onFailure { note("频道接口失败：${it.message}") }
+            .onFailure {
+                if (it is CancellationException) throw it
+                note("频道接口失败：${it.message}")
+            }
             .getOrDefault(emptyList())
 
         delay(REQUEST_GAP_MS)
         val fromHtml = runCatching { fetchCoursesFromHtml() }
-            .onFailure { note("课程页接口失败：${it.message}") }
+            .onFailure {
+                if (it is CancellationException) throw it
+                note("课程页接口失败：${it.message}")
+            }
             .getOrDefault(emptyList())
 
         val merged = (fromChannel + fromHtml).distinctBy { it.courseId to it.classId }
@@ -274,8 +304,13 @@ class ChaoxingApi(
 
     /** 通知列表的一页 JSON；GET 接口不认就换 PC 站的 POST 表单 */
     private suspend fun getNoticePage(cursor: String): String? {
-        val tail = if (cursor.isBlank()) "" else "&lastGetId=$cursor"
-        val url = "$NOTICE/apis/other/getNoticeList?type=2&crossOrigin=true&pageSize=$NOTICE_PAGE_SIZE$tail"
+        val url = "$NOTICE/apis/other/getNoticeList".toHttpUrlOrNull()!!.newBuilder()
+            .addQueryParameter("type", "2")
+            .addQueryParameter("crossOrigin", "true")
+            .addQueryParameter("pageSize", NOTICE_PAGE_SIZE.toString())
+            .apply { if (cursor.isNotBlank()) addQueryParameter("lastGetId", cursor) }
+            .build()
+            .toString()
         get(url)?.let { if (it.trimStart().startsWith("{")) return it }
 
         val body = postForm(
@@ -318,6 +353,7 @@ class ChaoxingApi(
                     if (list.isNotEmpty()) note("考试：${course.name} ${list.size} 场")
                 },
                 onFailure = {
+                    if (it is CancellationException) throw it
                     failed++
                     note("✗ 考试 ${course.name}：${it.message}")
                 }
@@ -348,8 +384,7 @@ class ChaoxingApi(
             val emptyPage = ChaoxingParsers.isEmptyExamList(doc)
             if (items.isEmpty() && !emptyPage) {
                 // 结构不认识的页面：存一份原文，等下次联调时直接看，不用再跑一遍抓包
-                if (!examDumped) {
-                    examDumped = true
+                if (examDumped.compareAndSet(false, true)) {
                     dumpHtml("exam_${course.courseId}", body)
                 }
                 note("考试：${path.substringAfter("chaoxing.com")} 没解析出条目（${body.length} 字节）")
@@ -357,7 +392,7 @@ class ChaoxingApi(
             }
             return items
         }
-        return emptyList()
+        throw IllegalStateException("考试候选接口均未返回可识别页面")
     }
 
     // ────────────────────────────── 同步入口 ──────────────────────────────
@@ -368,6 +403,7 @@ class ChaoxingApi(
      * 一门课失败只影响它自己；整体失败（未登录/Cookie 过期）才写 [SyncReport.fatal]。
      */
     suspend fun syncAll(progress: (String) -> Unit = {}): SyncReport {
+        ensureSessionIsolation()
         trace.clear()
         val started = System.currentTimeMillis()
 
@@ -376,10 +412,11 @@ class ChaoxingApi(
         }
 
         val courses = runCatching { fetchCourses() }.getOrElse { e ->
+            if (e is CancellationException) throw e
             return SyncReport(
                 started, System.currentTimeMillis(),
                 fatal = "拉课程列表失败：${e.message}",
-                log = trace.toList()
+                log = traceSnapshot()
             )
         }
 
@@ -387,7 +424,7 @@ class ChaoxingApi(
             return SyncReport(
                 started, System.currentTimeMillis(),
                 fatal = "课程列表为空——多半是 Cookie 失效了，重新登录一次",
-                log = trace.toList()
+                log = traceSnapshot()
             )
         }
 
@@ -398,6 +435,7 @@ class ChaoxingApi(
             results += runCatching { fetchWorks(course) }.fold(
                 onSuccess = { CourseSyncResult(course, it) },
                 onFailure = {
+                    if (it is CancellationException) throw it
                     note("✗ ${course.name}：${it.message}")
                     CourseSyncResult(course, emptyList(), it.message ?: "未知错误")
                 }
@@ -408,13 +446,16 @@ class ChaoxingApi(
         progress("正在读取未读通知…")
         delay(REQUEST_GAP_MS)
         val noticeFetch = runCatching { fetchNoticeResult() }
-            .onFailure { note("通知拉取异常：${it.message}") }
+            .onFailure {
+                if (it is CancellationException) throw it
+                note("通知拉取异常：${it.message}")
+            }
             .getOrNull()
 
         return SyncReport(
             started, System.currentTimeMillis(),
             courses = results,
-            log = trace.toList(),
+            log = traceSnapshot(),
             unreadNotices = noticeFetch?.unread,
             notices = noticeFetch?.items.orEmpty(),
             noticeError = if (noticeFetch == null) "通知没拉下来" else null,
@@ -425,7 +466,8 @@ class ChaoxingApi(
     // ────────────────────────────── HTTP 基础 ──────────────────────────────
 
     private fun newRequest(url: String): Request {
-        val host = runCatching { url.substringAfter("://").substringBefore('/') }.getOrDefault("")
+        ensureSessionIsolation()
+        val host = url.toHttpUrlOrNull()?.host.orEmpty()
         val cookie = session.cookieHeaderFor(host)
         // 手工塞的这份 Cookie 头平时会被 BridgeInterceptor 用 cookieJar 的结果覆盖掉，
         // 看着像多余 —— 但它兜的是「jar 一条都构造不出来」的情况：
@@ -444,6 +486,7 @@ class ChaoxingApi(
     private suspend fun get(url: String): String? = runCatching {
         client.newCall(newRequest(url)).execute().use { resp -> handle(resp, url) }
     }.getOrElse {
+        if (it is CancellationException) throw it
         note("请求异常 ${it.message}")
         null
     }
@@ -454,19 +497,20 @@ class ChaoxingApi(
         return runCatching {
             client.newCall(req).execute().use { resp -> handle(resp, url) }
         }.getOrElse {
+            if (it is CancellationException) throw it
             note("请求异常 ${it.message}")
             null
         }
     }
 
     private fun handle(resp: Response, url: String): String? {
-        val body = resp.body?.string().orEmpty()
         // 带上域名：同一路径在 mooc1 / mooc2-ans 上表现不一样，排障时必须知道打的是哪台
         val shortUrl = url.substringAfter("://").take(80)
         if (resp.code !in 200..299) {
             note("HTTP ${resp.code}（${if (resp.code == 401 || resp.code == 403) "无权限/登录失效" else "请求失败"}）$shortUrl")
             return null
         }
+        val body = resp.body?.string().orEmpty()
         // 被踢回登录页的典型特征
         if (body.contains("passport2.chaoxing.com") && body.contains("用户登录")) {
             note("被重定向到登录页 → Cookie 失效")

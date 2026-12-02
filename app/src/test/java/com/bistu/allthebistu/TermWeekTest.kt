@@ -6,6 +6,7 @@ import com.bistu.allthebistu.data.TermWeek
 import com.bistu.allthebistu.ui.schedule.DateUtils
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -131,5 +132,24 @@ class TermWeekTest {
         val data = scheduleData(emptyList(), makeTermWeeks(18))
         assertEquals("2026-10-19", data.termWeekOf(7)?.startDate)
         assertNull(data.termWeekOf(99))
+    }
+
+    // ── 日期解析容错 ──
+    // 换成 java.time 后 ISO_LOCAL_DATE 是严格解析的，教务历史数据里出现过不补零和斜杠写法
+
+    @Test
+    fun `weekDates accepts non padded and slash dates`() {
+        val expected = DateUtils.weekDates("2026-09-01", 1)
+        assertEquals(expected, DateUtils.weekDates("2026-9-1", 1))
+        assertEquals(expected, DateUtils.weekDates("2026/09/01", 1))
+        assertEquals(expected, DateUtils.weekDates(" 2026-09-01 ", 1))
+        assertEquals("2026-09-07", DateUtils.weekDates("2026-09-01", 1).last())
+    }
+
+    @Test
+    fun `weekDates rejects garbage instead of throwing`() {
+        assertTrue(DateUtils.weekDates("", 1).isEmpty())
+        assertTrue(DateUtils.weekDates("约第3周", 1).isEmpty())
+        assertNull(DateUtils.dayOfMonth("2026-13-45"))
     }
 }

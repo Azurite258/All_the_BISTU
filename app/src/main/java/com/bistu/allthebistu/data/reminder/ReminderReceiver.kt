@@ -81,8 +81,8 @@ class ReminderReceiver : BroadcastReceiver() {
             startAt = start,
             advanceMinutes = advance,
             note = intent.getStringExtra(EventReminderScheduler.EXTRA_NOTE).orEmpty(),
-            // 通知 id 用开始时刻的低位：同一条日程的不同场次不会互相覆盖
-            notificationId = (start / 60_000L).toInt()
+            // 通知 id 结合标题与开始时刻，避免同一分钟开始的两条日程互相覆盖
+            notificationId = 2_000_000 + (("$title@$start").hashCode() and 0x001F_FFFF)
         )
         AppLog.i(TAG, "日程提醒触发：$title")
 
@@ -90,7 +90,9 @@ class ReminderReceiver : BroadcastReceiver() {
         val app = context.applicationContext
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
-                EventReminderScheduler.reschedule(app)
+                kotlinx.coroutines.withTimeout(8_000L) {
+                    EventReminderScheduler.reschedule(app)
+                }
             } catch (t: Throwable) {
                 AppLog.w(TAG, "日程响铃后重排失败: ${t.javaClass.simpleName}: ${t.message}")
             } finally {

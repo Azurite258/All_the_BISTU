@@ -50,6 +50,8 @@ object AppLog {
     @Volatile
     private var logDir: File? = null
 
+    private val fileLock = Any()
+
     @Volatile
     private var installed = false
 
@@ -118,12 +120,33 @@ object AppLog {
      */
     fun dump(name: String, content: String) {
         val dir = logDir ?: return
-        val file = File(dir, "$name.txt")
+        val safeName = name.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "dump" }
+        writer.execute {
+            synchronized(fileLock) {
+                val file = File(dir, "$safeName.txt")
+                runCatching {
+                    file.writeText(content)
+                    appendNow("D", "AppLog", "dump: ${file.name} 已保存 (${content.length} 字符)", dir)
+                }.onFailure {
+                    appendNow("W", "AppLog", "dump: ${file.name} 写入失败 ${it.message}", dir)
+                }
+            }
+        }
+    }
+
+    /** 退出登录时清理所有滚动日志与附加原始报文，避免跨账号泄露 */
+    fun clear() {
+        val dir = logDir ?: return
         runCatching {
-            file.writeText(content)
-            d("AppLog", "dump: ${file.name} 已保存 (${content.length} 字符)")
-        }.onFailure {
-            w("AppLog", "dump: ${file.name} 写入失败 ${it.message}")
+            writer.submit {
+                synchronized(fileLock) {
+                    dir.listFiles()?.forEach { f ->
+                        if (f.isFile && (f.name == FILE_NAME || f.name.startsWith("$FILE_NAME.") || f.extension == "txt")) {
+                            runCatching { f.delete() }
+                        }
+                    }
+                }
+            }.get(2, TimeUnit.SECONDS)
         }
     }
 
@@ -138,8 +161,8 @@ object AppLog {
         val dir = logDir ?: return
         val target = runCatching {
             val outDir = File(context.cacheDir, "diagnostics").apply { mkdirs() }
-            outDir.listFiles()?.forEach { it.delete() }
-            val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
+            outDir.listFiles()?.filter { it.name.startsWith("all-the-bistu-log-") }?.forEach { it.delete() }
+            val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
             val file = File(outDir, "all-the-bistu-log-$stamp.txt")
             file.bufferedWriter().use { out ->
                 out.appendLine("App: All the BISTU ${versionName(context)}")
@@ -169,7 +192,13 @@ object AppLog {
                     ?.forEach { extra ->
                         out.appendLine()
                         out.appendLine("──── ${extra.name} (${extra.length()} bytes) ────")
-                        out.append(extra.readText())
+                        val res = runCatching { BoundedTextReader.read(extra, 200_000) }.getOrNull()
+                        if (res != null) {
+                            out.append(res.text)
+                            if (res.truncated) out.appendLine("\n…（已按 200KB 截断）")
+                        } else {
+                            out.appendLine("（读取失败，文件可能已轮转）")
+                        }
                         out.appendLine()
                     }
             }
@@ -208,11 +237,13 @@ object AppLog {
 
     private fun appendNow(level: String, tag: String, message: String, dir: File? = logDir) {
         val target = dir ?: return
-        runCatching {
-            val file = File(target, FILE_NAME)
-            if (file.length() > MAX_BYTES) rotate(target)
-            synchronized(timeFormat) { timeFormat.format(Date()) }.let { stamp ->
-                file.appendText("$stamp $level/$tag: ${message.take(MAX_MESSAGE)}\n")
+        synchronized(fileLock) {
+            runCatching {
+                val file = File(target, FILE_NAME)
+                if (file.length() > MAX_BYTES) rotate(target)
+                synchronized(timeFormat) { timeFormat.format(Date()) }.let { stamp ->
+                    file.appendText("$stamp $level/$tag: ${message.take(MAX_MESSAGE)}\n")
+                }
             }
         }
     }

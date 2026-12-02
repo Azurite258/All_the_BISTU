@@ -10,6 +10,7 @@ import com.bistu.allthebistu.data.db.toCourse
 import com.bistu.allthebistu.data.db.toEntity
 import com.bistu.allthebistu.data.db.toMetaEntity
 import com.bistu.allthebistu.data.db.toTermWeek
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -78,6 +79,8 @@ class ScheduleRepository(private val context: Context) {
                     Source.NETWORK,
                     System.currentTimeMillis()
                 )
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 // 鉴权失效（401 / 登录过期）→ 通知上层清掉持久化会话
                 if (isAuthFailure(e)) {
@@ -137,7 +140,6 @@ class ScheduleRepository(private val context: Context) {
         } ?: return null
 
         val cachedCourses = dao.getCourses(meta.termCode)
-        if (cachedCourses.isEmpty()) return null
 
         val data = ScheduleData(
             termCode = meta.termCode,
@@ -161,24 +163,20 @@ class ScheduleRepository(private val context: Context) {
      */
     private fun isAuthFailure(e: Exception): Boolean = e is SessionExpiredException
 
-    /** 保存到数据库（覆盖同一学期的旧数据） */
+    /** 保存到数据库（事务覆盖同一学期的旧数据） */
     suspend fun saveSchedule(data: ScheduleData) = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
-        dao.deleteCourses(data.termCode)
-        dao.insertCourses(data.courses.map { it.toEntity(data.termCode) })
-        dao.insertMeta(data.toMetaEntity(now))
-        // 教学周：只有拿到数据时才覆盖，避免一次接口失败把已有数据清空
-        if (data.termWeeks.isNotEmpty()) {
-            dao.deleteTermWeeks(data.termCode)
-            dao.insertTermWeeks(data.termWeeks.map { it.toEntity(data.termCode) })
-        }
+        dao.replaceSchedule(
+            termCode = data.termCode,
+            courses = data.courses.map { it.toEntity(data.termCode) },
+            meta = data.toMetaEntity(now),
+            termWeeks = data.termWeeks.map { it.toEntity(data.termCode) }
+        )
     }
 
-    /** 清空缓存 */
+    /** 清空缓存（事务清空） */
     suspend fun clearCache() = withContext(Dispatchers.IO) {
-        dao.clearAllCourses()
-        dao.clearAllMeta()
-        dao.clearAllTermWeeks()
+        dao.clearAll()
     }
 
     /** 缓存里的课程数 */

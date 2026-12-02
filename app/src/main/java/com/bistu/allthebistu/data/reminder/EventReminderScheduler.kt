@@ -87,30 +87,43 @@ object EventReminderScheduler {
         val settings = SettingsStore(app).settings.first()
         if (!settings.reminderEnabled) return@withLock
 
-        val events = EventStore(app).events.value
+        val events = EventStore.getInstance(app).events.value
         if (events.isEmpty()) return@withLock
 
-        val advanceMs = settings.reminderAdvanceMinutes.coerceAtLeast(0) * 60_000L
+        val advanceMin = ReminderPlanner.sanitizeAdvance(settings.reminderAdvanceMinutes)
+        val advanceMs = advanceMin * 60_000L
         val now = System.currentTimeMillis()
         val exact = canScheduleExact(alarmManager)
 
-        val codes = ArrayList<Int>()
-        var index = 0
+        val upcoming = ArrayList<Pair<Long, Pair<UserEvent, Long>>>()
         events.forEach { event ->
             occurrencesWithin(event, now, WINDOW_DAYS).forEach { startMillis ->
                 val triggerAt = startMillis - advanceMs
-                if (triggerAt <= now) return@forEach
-                val code = CODE_BASE + index++
-                val pi = pendingIntentFor(app, code, event, startMillis, settings.reminderAdvanceMinutes)
-                if (exact) {
-                    alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
-                } else {
+                if (triggerAt > now) upcoming += triggerAt to (event to startMillis)
+            }
+        }
+        upcoming.sortBy { it.first }
+
+        val codes = ArrayList<Int>()
+        try {
+            upcoming.take(150).forEachIndexed { index, (triggerAt, pair) ->
+                val (event, startMillis) = pair
+                val code = CODE_BASE + index
+                val pi = pendingIntentFor(app, code, event, startMillis, advanceMin)
+                try {
+                    if (exact) {
+                        alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+                    } else {
+                        alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+                    }
+                } catch (_: SecurityException) {
                     alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
                 }
                 codes += code
             }
+        } finally {
+            saveCodes(app, codes)
         }
-        saveCodes(app, codes)
         if (codes.isNotEmpty()) AppLog.i(TAG, "已排 ${codes.size} 个日程提醒（精确=$exact）")
     }
 

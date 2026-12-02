@@ -158,7 +158,7 @@ object ReminderPlanner {
                     teacher = course.teacher,
                     weekNumber = termWeek.weekNumber,
                     startAt = startAt,
-                    endAt = toEpochMs(date, endTime, zone),
+                    endAt = toEpochMs(if (endTime.isBefore(startTime)) date.plusDays(1) else date, endTime, zone),
                     triggerAt = triggerAt,
                     courseKey = key
                 )

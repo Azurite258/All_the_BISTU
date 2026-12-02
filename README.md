@@ -58,7 +58,7 @@
 # 需要 JDK 17+ 和 Android SDK（compileSdk 37）
 export JAVA_HOME=/path/to/jdk
 ./gradlew assembleDebug        # 调试包
-./gradlew testDebugUnitTest    # 单元测试（356 例）
+./gradlew testDebugUnitTest    # 单元测试（404 例）
 ./gradlew assembleRelease      # 未签名 release 包
 ```
 

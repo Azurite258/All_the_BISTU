@@ -125,8 +125,9 @@ object StudyPlanner {
         val result = mutableListOf<FreeSlot>()
         for (offset in 0 until horizonDays) {
             val dow = ((todayDow - 1 + offset) % 7) + 1
+            val targetWeek = week + (todayDow - 1 + offset) / 7
             val busy = courses
-                .filter { it.isArranged && it.dayOfWeek == dow && it.isInWeek(week) }
+                .filter { it.isArranged && it.dayOfWeek == dow && it.isInWeek(targetWeek) }
                 .mapNotNull { course ->
                     val start = parseClock(course.beginTime)
                     val end = parseClock(course.endTime)
@@ -250,11 +251,12 @@ object StudyPlanner {
         slots: List<FreeSlot>,
         note: String = ""
     ): String {
-        val weekly = courses.filter { it.isArranged && it.isInWeek(week) }
-
         val timetable = (0 until days).joinToString("\n") { offset ->
             val dow = ((todayDow - 1 + offset) % 7) + 1
-            val dayCourses = weekly.filter { it.dayOfWeek == dow }.sortedBy { it.beginSection }
+            val targetWeek = week + (todayDow - 1 + offset) / 7
+            val dayCourses = courses
+                .filter { it.isArranged && it.isInWeek(targetWeek) && it.dayOfWeek == dow }
+                .sortedBy { it.beginSection }
             val dayName = if (offset == 0) "今天" else "第 ${offset + 1} 天"
             val head = "$dayName（day=$offset，${dateText(startOfDay(today, offset))} ${weekdayName(dow)}）"
             if (dayCourses.isEmpty()) {
@@ -319,7 +321,7 @@ object StudyPlanner {
      * 任何一条解析不了就**丢掉那一条**，不整体失败 —— 7 条里坏 1 条，
      * 用户还有 6 条可用，比弹个「解析失败」重来一次好。
      */
-    fun parse(text: String, todayMillis: Long = System.currentTimeMillis()): List<PlanDraft> {
+    fun parse(text: String, todayMillis: Long = System.currentTimeMillis(), maxDays: Int = 7): List<PlanDraft> {
         val start = text.indexOf('{')
         val end = text.lastIndexOf('}')
         if (start < 0 || end <= start) return emptyList()
@@ -335,7 +337,7 @@ object StudyPlanner {
                 val obj = element.jsonObject
                 val day = obj["day"]?.jsonPrimitive?.content?.trim()?.toIntOrNull()
                     ?: return@runCatching null
-                if (day !in 0..6) return@runCatching null
+                if (day !in 0 until maxDays.coerceAtLeast(1)) return@runCatching null
 
                 val startMin = parseClock(obj["start"]?.jsonPrimitive?.content) ?: return@runCatching null
                 val endMin = parseClock(obj["end"]?.jsonPrimitive?.content) ?: return@runCatching null

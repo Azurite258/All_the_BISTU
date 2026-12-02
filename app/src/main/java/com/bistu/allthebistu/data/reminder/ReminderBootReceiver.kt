@@ -27,16 +27,16 @@ class ReminderBootReceiver : BroadcastReceiver() {
         val app = context.applicationContext
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
-                CourseReminderScheduler.reschedule(app)
+                kotlinx.coroutines.withTimeout(8_000L) {
+                    runCatching { CourseReminderScheduler.reschedule(app) }
+                        .onFailure { AppLog.w(TAG, "重排课程提醒失败: ${it.javaClass.simpleName}: ${it.message}") }
+                    runCatching { EventReminderScheduler.reschedule(app) }
+                        .onFailure { AppLog.w(TAG, "重排日程提醒失败: ${it.javaClass.simpleName}: ${it.message}") }
+                    runCatching { WorkReminderScheduler.reschedule(app) }
+                        .onFailure { AppLog.w(TAG, "重排作业提醒失败: ${it.javaClass.simpleName}: ${it.message}") }
+                }
             } catch (t: Throwable) {
-                AppLog.w(TAG, "重排失败: ${t.javaClass.simpleName}: ${t.message}")
-            }
-            // 作业提醒是第三条独立管线，同样不跨重启存活，这里一起补上。
-            // 单独 try：课程那边炸了不能把作业提醒也拖没了
-            try {
-                WorkReminderScheduler.reschedule(app)
-            } catch (t: Throwable) {
-                AppLog.w(TAG, "重排作业提醒失败: ${t.javaClass.simpleName}: ${t.message}")
+                AppLog.w(TAG, "开机/改时重排超时或异常: ${t.javaClass.simpleName}: ${t.message}")
             } finally {
                 pending.finish()
             }

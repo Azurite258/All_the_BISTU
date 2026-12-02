@@ -7,7 +7,11 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.catch
+import java.io.IOException
 import com.bistu.allthebistu.data.reminder.ReminderPlanner
 import com.bistu.allthebistu.ui.theme.UiStyle
 import kotlinx.coroutines.flow.Flow
@@ -123,7 +127,10 @@ object CourseColorScheme {
     const val DOPAMINE = 2
 }
 
-private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "app_settings")
+private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "app_settings",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() }
+)
 
 /** 设置存储（DataStore） */
 class SettingsStore(private val context: Context) {
@@ -177,7 +184,9 @@ class SettingsStore(private val context: Context) {
     }
 
     /** 读取设置流 */
-    val settings: Flow<AppSettings> = context.dataStore.data.map { prefs ->
+    val settings: Flow<AppSettings> = context.dataStore.data
+        .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
+        .map { prefs ->
         AppSettings(
             themeMode = prefs[Keys.THEME_MODE] ?: ThemeMode.SYSTEM,
             uiStyle = UiStyle.sanitize(prefs[Keys.UI_STYLE] ?: UiStyle.DEFAULT),

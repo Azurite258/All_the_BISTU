@@ -114,6 +114,8 @@ class ScheduleViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 当前正在跑的加载任务；新的加载会取消旧的，避免两次结果互相覆盖 */
     private var loadJob: Job? = null
+    private var reportJob: Job? = null
+    private var examJob: Job? = null
 
     /** 上一次的登录状态，用于识别「刚登录成功」这个跳变 */
     private var lastKnownLoggedIn: Boolean? = null
@@ -343,6 +345,9 @@ class ScheduleViewModel(app: Application) : AndroidViewModel(app) {
      * 也不会出现「界面还显示登录中」的状态。
      */
     fun logout() {
+        loadJob?.cancel()
+        reportJob?.cancel()
+        examJob?.cancel()
         viewModelScope.launch {
             AuthHolder.clear(getApplication())
             repository.clearAuth()
@@ -436,13 +441,17 @@ class ScheduleViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
 
-        viewModelScope.launch {
+        examJob?.cancel()
+        examJob = viewModelScope.launch {
             _uiState.update { it.copy(examLoading = true, examError = null) }
             val api = JwxtApi(auth)
             val termCode = resolveTermCode(api)
             runCatching { api.fetchExamArrangementRaw(termCode, examStore.lastRoute()) }
-                .onSuccess { raw -> applyExamRaw(raw) }
+                .onSuccess { raw ->
+                    if (AuthHolder.auth === auth) applyExamRaw(raw)
+                }
                 .onFailure { e ->
+                    if (e is kotlinx.coroutines.CancellationException) throw e
                     _uiState.update {
                         it.copy(examLoading = false, examError = e.message ?: "考试安排没拉下来")
                     }
@@ -491,8 +500,8 @@ class ScheduleViewModel(app: Application) : AndroidViewModel(app) {
         // 记住这次成功的那一路，下次刷新只发一个请求
         examStore.saveRoute(raw.call)
 
-        runCatching { ExamArrangementParser.parse(raw.body) }.fold(
-            onSuccess = { items -> applyExamItems(items, raw.body) },
+        runCatching { ExamArrangementParser.parseDetailed(raw.body) }.fold(
+            onSuccess = { outcome -> applyExamOutcome(outcome, raw.body) },
             onFailure = { e ->
                 ExamDump.save(getApplication(), "parse_fail", raw.body)
                 _uiState.update {
@@ -505,27 +514,50 @@ class ScheduleViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
-    /** 「一条都没有」也算拿到数据，但要留原文 —— 多半是字段名不对，不是真没考试 */
-    private fun applyExamItems(items: List<ExamArrangement>, rawBody: String) {
+    /** 区分缺少列表、全行脏数据、合法空数组与正常结果，避免异常报文误覆盖旧缓存 */
+    private fun applyExamOutcome(outcome: ExamArrangementParser.ParseOutcome, rawBody: String) {
         val now = System.currentTimeMillis()
-        if (items.isEmpty()) {
-            ExamDump.save(getApplication(), "empty", rawBody)
-            _uiState.update {
-                it.copy(
-                    exams = emptyList(),
-                    examLoading = false,
-                    examFetchedAt = now,
-                    examError = "这次没查到考试安排（原文已存 files/ExamDumps，便于核对字段）"
-                )
+        when (outcome) {
+            is ExamArrangementParser.ParseOutcome.MissingRows -> {
+                ExamDump.save(getApplication(), "missing_rows", rawBody)
+                _uiState.update {
+                    it.copy(
+                        examLoading = false,
+                        examError = "考试响应缺少列表字段（原文已存 files/ExamDumps）"
+                    )
+                }
             }
-            return
+            is ExamArrangementParser.ParseOutcome.AllRowsInvalid -> {
+                ExamDump.save(getApplication(), "dirty_rows", rawBody)
+                _uiState.update {
+                    it.copy(
+                        examLoading = false,
+                        examError = "返回了 ${outcome.rawRowCount} 行但字段无法识别（原文已存 files/ExamDumps）"
+                    )
+                }
+            }
+            is ExamArrangementParser.ParseOutcome.ValidEmpty -> {
+                ExamDump.save(getApplication(), "empty", rawBody)
+                examStore.save(ExamSnapshot(now, emptyList()))
+                _uiState.update {
+                    it.copy(
+                        exams = emptyList(),
+                        examLoading = false,
+                        examFetchedAt = now,
+                        examError = null
+                    )
+                }
+                AppLog.d(TAG, "考试安排: 本学期暂无考试（已落盘空快照）")
+            }
+            is ExamArrangementParser.ParseOutcome.Success -> {
+                val items = outcome.items
+                examStore.save(ExamSnapshot(now, items))
+                _uiState.update {
+                    it.copy(exams = items, examLoading = false, examError = null, examFetchedAt = now)
+                }
+                AppLog.d(TAG, "考试安排: ${items.size} 场，最近 ${items.firstOrNull()?.courseName}")
+            }
         }
-
-        examStore.save(ExamSnapshot(now, items))
-        _uiState.update {
-            it.copy(exams = items, examLoading = false, examError = null, examFetchedAt = now)
-        }
-        AppLog.d(TAG, "考试安排: ${items.size} 场，最近 ${items.firstOrNull()?.courseName}")
     }
 
     /** 用户关掉底部登录引导条，或已经点了「去登录」 */
@@ -661,6 +693,9 @@ class ScheduleViewModel(app: Application) : AndroidViewModel(app) {
         return copy(data = CoursePatchLogic.applyPatches(raw, bundle))
     }
     private suspend fun handleSessionExpired() {
+        loadJob?.cancel()
+        reportJob?.cancel()
+        examJob?.cancel()
         // ① 先断内存登录态：后面清理磁盘即使出问题，界面也不会停留在「已登录」
         AuthHolder.clear(getApplication())
         repository.clearAuth()

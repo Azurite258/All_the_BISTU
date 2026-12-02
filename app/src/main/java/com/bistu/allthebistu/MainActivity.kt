@@ -38,6 +38,8 @@ import androidx.lifecycle.ViewModelProvider
 import com.bistu.allthebistu.data.Source
 import com.bistu.allthebistu.data.prefs.AppFontScale
 import com.bistu.allthebistu.data.prefs.AppIconManager
+import com.bistu.allthebistu.data.prefs.CustomIconStore
+import com.bistu.allthebistu.data.prefs.LauncherShortcut
 import com.bistu.allthebistu.data.prefs.AppSettings
 import com.bistu.allthebistu.data.ai.PlanDraft
 import com.bistu.allthebistu.data.event.EventStore
@@ -80,6 +82,7 @@ import com.bistu.allthebistu.ui.schedule.ScheduleViewModel
 import com.bistu.allthebistu.ui.theme.AppWallpaper
 import com.bistu.allthebistu.ui.theme.HyperSpacing
 import com.bistu.allthebistu.ui.theme.LocalUiMetrics
+import com.bistu.allthebistu.ui.theme.styleCard
 import com.bistu.allthebistu.ui.theme.Study1Theme
 import com.bistu.allthebistu.ui.theme.StyleGlow
 import com.bistu.allthebistu.ui.theme.opaqueSurface
@@ -185,7 +188,7 @@ private fun AppRoot(
     // 课程提醒设置弹窗（顶栏和「我的」页两个入口共用同一个）
     var showReminderSheet by remember { mutableStateOf(false) }
     // 自定义日程：存储 + 编辑面板
-    val eventStore = remember { EventStore(context) }
+    val eventStore = remember { EventStore.getInstance(context) }
     val events by eventStore.events.collectAsState()
 
     // ── 电子课本：教材库 + 阅读器 ──
@@ -202,6 +205,13 @@ private fun AppRoot(
     // ── 超星学习通：登录态 + 同步结果（入口只有学习页那张卡，没有中间页）──
     val chaoxingSession = remember { ChaoxingSession(context) }
     val chaoxingLoggedIn by chaoxingSession.loggedIn.collectAsState()
+    val chaoxingAccountId by chaoxingSession.accountId.collectAsState()
+    var lastChaoxingAccountId by remember { mutableStateOf(chaoxingAccountId) }
+    var chaoxingSyncJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var chaoxingExamJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    androidx.compose.runtime.DisposableEffect(chaoxingSession) {
+        onDispose { chaoxingSession.close() }
+    }
     // 考试页解析不动时存一份原文到 files/ChaoxingDumps/，下次联调直接看，不用重新抓包
     val chaoxingApi = remember {
         ChaoxingApi(
@@ -216,7 +226,7 @@ private fun AppRoot(
     }
     val chaoxingStore = remember { ChaoxingStore(context) }
     // 登录是点卡片触发的 → 登录页一返回就自动同步，不用再点一次
-    var awaitingChaoxingLogin by remember { mutableStateOf(false) }
+    var awaitingChaoxingLogin by rememberSaveable { mutableStateOf(false) }
     var chaoxingSyncing by remember { mutableStateOf(false) }
     var chaoxingExamSyncing by remember { mutableStateOf(false) }
     var chaoxingProgress by remember { mutableStateOf("") }
@@ -255,6 +265,19 @@ private fun AppRoot(
 
     // 桌面图标：以系统 alias 状态为准（用户也可能在别处改），不用 SharedPreferences 存一份
     var appIcon by remember { mutableStateOf(AppIconManager.current(context)) }
+    // 自定义图标：图片存在 files/custom_icons，真正的「换图标」靠桌面快捷方式
+    val customIconStore = remember { CustomIconStore(context) }
+    var customIcons by remember { mutableStateOf(customIconStore.list()) }
+    var currentCustomId by remember { mutableStateOf(customIconStore.currentId()) }
+
+    // 入口兜底：一个 launcher 入口都没生效时（换过旧预设、或那个 alias 已随版本删掉），
+    // 桌面就看不到 App 了。启动时修回「安卓」，只在异常态触发，正常情况什么都不做。
+    LaunchedEffect(Unit) {
+        if (!AppIconManager.isHealthy(context)) {
+            AppIconManager.apply(context, AppIconManager.Icon.ANDROID)
+            appIcon = AppIconManager.current(context)
+        }
+    }
 
     /** 跳转登录页（登录成功后 AuthHolder 会变，下面的 LaunchedEffect 会自动刷新课表） */
     fun openLogin() {
@@ -334,12 +357,14 @@ private fun AppRoot(
      */
     fun syncChaoxing() {
         if (chaoxingSyncing) return
-        scope.launch {
+        val startFingerprint = chaoxingSession.sessionFingerprint()
+        chaoxingSyncJob = scope.launch {
             chaoxingSyncing = true
             chaoxingProgress = "准备中…"
             val fresh = runCatching {
                 chaoxingApi.syncAll { text -> chaoxingProgress = text }
             }.getOrElse { e ->
+                if (e is kotlinx.coroutines.CancellationException) throw e
                 SyncReport(
                     startedAt = System.currentTimeMillis(),
                     finishedAt = System.currentTimeMillis(),
@@ -348,6 +373,11 @@ private fun AppRoot(
             }
             chaoxingProgress = ""
             chaoxingSyncing = false
+
+            // 同步途中若已退出或换号，丢弃旧账号结果
+            if (!chaoxingSession.loggedIn.value || chaoxingSession.sessionFingerprint() != startFingerprint) {
+                return@launch
+            }
 
             if (fresh.fatal != null) {
                 // Cookie 过期 / 网络挂了：**不要**拿一份空报告把缓存里 50 条作业冲掉。
@@ -384,7 +414,8 @@ private fun AppRoot(
             toast(context, "课程列表是空的，先同步一次作业")
             return
         }
-        scope.launch {
+        val startFingerprint = chaoxingSession.sessionFingerprint()
+        chaoxingExamJob = scope.launch {
             chaoxingExamSyncing = true
             chaoxingProgress = "准备查考试…"
             val result = runCatching {
@@ -392,6 +423,10 @@ private fun AppRoot(
             }
             chaoxingProgress = ""
             chaoxingExamSyncing = false
+
+            if (!chaoxingSession.loggedIn.value || chaoxingSession.sessionFingerprint() != startFingerprint) {
+                return@launch
+            }
 
             result.fold(
                 onSuccess = { list ->
@@ -403,7 +438,10 @@ private fun AppRoot(
                     withContext(Dispatchers.IO) { chaoxingStore.save(merged) }
                     toast(context, if (list.isEmpty()) "没查到考试" else "查到 ${list.size} 场考试")
                 },
-                onFailure = { toast(context, "考试没拉下来：${it.message}") }
+                onFailure = {
+                    if (it is kotlinx.coroutines.CancellationException) throw it
+                    toast(context, "考试没拉下来：${it.message}")
+                }
             )
         }
     }
@@ -412,12 +450,38 @@ private fun AppRoot(
     // 只在「本次是点卡片去登录的」时候触发，避免每次打开 App 都自动打一遍网络。
     // 反过来：登录态没了（退出登录 / 清号）→ 内存里的报告必须一起清，
     // 光清磁盘不够，卡片是直接渲染 SyncReport 的，不清就还挂着上一个人的作业。
-    LaunchedEffect(chaoxingLoggedIn) {
+    LaunchedEffect(chaoxingLoggedIn, chaoxingAccountId) {
         if (!chaoxingLoggedIn) {
+            chaoxingSyncJob?.cancel()
+            chaoxingExamJob?.cancel()
+            chaoxingSyncing = false
+            chaoxingExamSyncing = false
+            chaoxingProgress = ""
             chaoxingReport = null
-        } else if (awaitingChaoxingLogin) {
-            awaitingChaoxingLogin = false
-            syncChaoxing()
+            lastChaoxingAccountId = null
+        } else {
+            val switched = lastChaoxingAccountId != null &&
+                chaoxingAccountId != null &&
+                lastChaoxingAccountId != chaoxingAccountId
+            if (switched) {
+                // 长按换号：清掉上一个超星账号的缓存与转储，避免串号合并
+                chaoxingSyncJob?.cancel()
+                chaoxingExamJob?.cancel()
+                chaoxingSyncing = false
+                chaoxingExamSyncing = false
+                chaoxingProgress = ""
+                chaoxingReport = null
+                withContext(Dispatchers.IO) {
+                    chaoxingStore.clear()
+                    File(context.filesDir, "ChaoxingDumps").deleteRecursively()
+                }
+                WorkReminderScheduler.cancelAll(context)
+            }
+            lastChaoxingAccountId = chaoxingAccountId
+            if (awaitingChaoxingLogin || switched) {
+                awaitingChaoxingLogin = false
+                syncChaoxing()
+            }
         }
     }
 
@@ -565,6 +629,51 @@ private fun AppRoot(
                                 appIcon = AppIconManager.current(context)
                                 toast(context, "切换失败，这台设备可能限制了桌面图标修改")
                             }
+                        }
+                    },
+                    customIcons = customIcons,
+                    currentCustomId = currentCustomId,
+                    onPickCustomIcon = { uri ->
+                        scope.launch {
+                            val item = withContext(Dispatchers.IO) { customIconStore.add(uri) }
+                            customIcons = customIconStore.list()
+                            currentCustomId = customIconStore.currentId()
+                            if (item == null) {
+                                toast(context, "这张图读不出来，换一张试试")
+                            } else {
+                                val bmp = withContext(Dispatchers.IO) {
+                                    customIconStore.loadBitmap(item, 288)
+                                }
+                                val ok = bmp != null && LauncherShortcut.apply(context, bmp, item.id)
+                                toast(
+                                    context,
+                                    if (ok) "已更新桌面图标，回桌面看看"
+                                    else "这台设备的桌面不支持自定义图标"
+                                )
+                            }
+                        }
+                    },
+                    onUseCustomIcon = { id ->
+                        scope.launch {
+                            customIconStore.markUsed(id)
+                            currentCustomId = customIconStore.currentId()
+                            val item = customIconStore.list().firstOrNull { it.id == id }
+                            val bmp = item?.let {
+                                withContext(Dispatchers.IO) { customIconStore.loadBitmap(it, 288) }
+                            }
+                            val ok = bmp != null && LauncherShortcut.apply(context, bmp, item.id)
+                            toast(
+                                context,
+                                if (ok) "已更新桌面图标" else "这台设备的桌面不支持自定义图标"
+                            )
+                        }
+                    },
+                    onRemoveCustomIcon = { id ->
+                        scope.launch {
+                            withContext(Dispatchers.IO) { customIconStore.remove(id) }
+                            customIcons = customIconStore.list()
+                            currentCustomId = customIconStore.currentId()
+                            toast(context, "已删除这张图标")
                         }
                     },
                     onLogin = { openLogin() },
@@ -835,12 +944,12 @@ private fun LoginPromptBar(
             // 高度上报给 MainActivity：内容区要按这个高度缩短，卡片才不会被盖住
             .onSizeChanged { onHeightChange(it.height) }
             .padding(horizontal = HyperSpacing.pageHorizontal)
-            .clip(shape)
-            // 浮层必须不透明：iOS 的 surface 是半透明白，直接铺会透出下面的课表。
-            // 底色用 surface（不是 surfaceVariant）—— surfaceVariant 只有 38% 白，
-            // 合成出来偏灰、比旁边的卡片暗一截，看着像另一套材质。
-            // 也不加描边：它和白卡片之间靠投影和位置区分就够了，多一圈线反而更脏。
-            .background(opaqueSurface(MaterialTheme.colorScheme.surface))
+            // 和其它卡片**同一套材质**：底色 + 环境渐变 + 发丝描边 + 上沿内高光 + 阴影。
+            //
+            // 以前这里是「不透明底色 + 不要描边」的手写实现，理由是「靠投影和位置区分就够了」。
+            // 实际看下来它夹在一堆有高光的卡片中间，边缘是死平的，一眼就是另一套材质（用户反馈）。
+            // styleCard 的底色本身就不透明（见 defaultCardColor 的注释），浮层该有的隔离不会被破坏。
+            .styleCard(shape = shape)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {

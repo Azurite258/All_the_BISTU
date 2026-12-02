@@ -33,7 +33,7 @@ data class StoredCookie(
         Cookie.Builder()
             .name(name)
             .value(value)
-            .expiresAt(expiresAt)
+            .apply { if (expiresAt != Long.MIN_VALUE) expiresAt(expiresAt) }
             .apply {
                 // domain() 与 hostOnlyDomain() 互斥，后者会把 hostOnly 置为 true
                 if (hostOnly) hostOnlyDomain(domain) else domain(domain)
@@ -65,7 +65,7 @@ data class StoredCookie(
             value = cookie.value,
             domain = cookie.domain,
             path = cookie.path,
-            expiresAt = cookie.expiresAt,
+            expiresAt = if (cookie.persistent) cookie.expiresAt else Long.MIN_VALUE,
             secure = cookie.secure,
             httpOnly = cookie.httpOnly,
             hostOnly = cookie.hostOnly

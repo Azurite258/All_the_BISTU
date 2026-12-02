@@ -291,7 +291,15 @@ fun CourseDetailSheet(
                 Spacer(Modifier.width(10.dp))
                 IconActionButton(painterResource(R.drawable.ic_copy), "复制到其他时段") { cloneOpen = true }
                 Spacer(Modifier.width(10.dp))
-                IconActionButton(painterResource(R.drawable.ic_delete), "删除这门课") { deleteOpen = true }
+                IconActionButton(painterResource(R.drawable.ic_delete), "删除这门课") {
+                    if (course.weeks.size > 1) {
+                        deleteOpen = true
+                    } else {
+                        // 单周课直接删，不弹确认框（遵守删除类交互约定）
+                        if (course.isClone) onRemoveClone() else onHide(PatchScope.ALL, currentWeek)
+                        onDismiss()
+                    }
+                }
             }
 
             Spacer(Modifier.height(10.dp))

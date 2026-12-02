@@ -1,9 +1,12 @@
 package com.bistu.allthebistu.ui.profile
 
 import android.content.Context
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import com.bistu.allthebistu.R
 import com.bistu.allthebistu.data.log.DumpExporter
 import com.bistu.allthebistu.data.prefs.AppIconManager
+import com.bistu.allthebistu.data.prefs.CustomIconStore
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -18,6 +21,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -35,6 +39,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -51,6 +57,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -84,12 +91,18 @@ import com.bistu.allthebistu.ui.schedule.CourseTypography
 import com.bistu.allthebistu.ui.theme.AppWallpaper
 import com.bistu.allthebistu.ui.theme.HyperSpacing
 import com.bistu.allthebistu.ui.theme.LocalUiMetrics
+import com.bistu.allthebistu.ui.theme.defaultCardSurfaceColor
 import com.bistu.allthebistu.ui.theme.LocalUiStyle
 import com.bistu.allthebistu.ui.theme.styleCard
 import com.bistu.allthebistu.ui.theme.UiStyle
 import com.bistu.allthebistu.ui.theme.rememberWallpaperPreview
 import com.bistu.allthebistu.ui.theme.pageBackgroundColor
 import com.bistu.allthebistu.ui.theme.opaqueSurface
+import androidx.compose.ui.viewinterop.AndroidView
+import android.widget.ImageView
+import androidx.compose.ui.graphics.ImageBitmap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * 「我的」页。
@@ -114,9 +127,16 @@ fun ProfileScreen(
     onNicknameChange: (String) -> Unit,
     onWallpaperScrimChange: (Int) -> Unit,
     /** 当前生效的桌面图标（以系统 alias 状态为准，由 MainActivity 读） */
-    currentAppIcon: AppIconManager.Icon = AppIconManager.Icon.DEFAULT,
+    currentAppIcon: AppIconManager.Icon = AppIconManager.Icon.ANDROID,
     /** 切换桌面图标 */
     onAppIconChange: (AppIconManager.Icon) -> Unit = {},
+    /** 自定义图标的图库（当前 1 张 + 之前最多 2 张） */
+    customIcons: List<CustomIconStore.Item> = emptyList(),
+    /** 正在使用的自定义图标 id；为空表示当前用的是预设 */
+    currentCustomId: String? = null,
+    onPickCustomIcon: (Uri) -> Unit = {},
+    onUseCustomIcon: (String) -> Unit = {},
+    onRemoveCustomIcon: (String) -> Unit = {},
     onLogin: () -> Unit,
     onLogout: () -> Unit,
     /** 打开 API Key 设置抽屉（学习页那张 AI 卡片的「去设置」也走这里） */
@@ -154,6 +174,11 @@ fun ProfileScreen(
             onWallpaperScrimChange = onWallpaperScrimChange,
             currentAppIcon = currentAppIcon,
             onAppIconChange = onAppIconChange,
+            customIcons = customIcons,
+            currentCustomId = currentCustomId,
+            onPickCustomIcon = onPickCustomIcon,
+            onUseCustomIcon = onUseCustomIcon,
+            onRemoveCustomIcon = onRemoveCustomIcon,
             onBack = { showAppearance = false },
             modifier = modifier
         )
@@ -341,12 +366,17 @@ private fun AccountCard(
 ) {
     val primary = MaterialTheme.colorScheme.primary
     val studentNo = if (isLoggedIn) rememberStudentNo() else ""
+    val metrics = LocalUiMetrics.current
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(LocalUiMetrics.current.cardRadius))
-            .background(if (isLoggedIn) primary else MaterialTheme.colorScheme.surfaceVariant)
+            // 和其它卡片走同一套材质（底色 + 环境渐变 + 发丝描边 + 上沿内高光 + 阴影）。
+            // 以前这里只做 clip + background，少了上沿那条高光，和下面的卡片并排时一眼就能看出「这张是平的」
+            .styleCard(
+                shape = RoundedCornerShape(metrics.cardRadius),
+                color = if (isLoggedIn) primary else defaultCardSurfaceColor()
+            )
             .clickable(onClick = onClick)
             .padding(horizontal = 15.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -958,6 +988,11 @@ private fun AppearanceScreen(
     onWallpaperScrimChange: (Int) -> Unit,
     currentAppIcon: AppIconManager.Icon,
     onAppIconChange: (AppIconManager.Icon) -> Unit,
+    customIcons: List<CustomIconStore.Item>,
+    currentCustomId: String?,
+    onPickCustomIcon: (Uri) -> Unit,
+    onUseCustomIcon: (String) -> Unit,
+    onRemoveCustomIcon: (String) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1012,14 +1047,16 @@ private fun AppearanceScreen(
             // ── 应用图标：切的是 launcher alias，不是重画一张图 ──
             SurfaceCard {
                 SettingRowTitle("应用图标")
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "桌面上显示的图标，切换后回到桌面才能看到",
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
                 Spacer(Modifier.height(12.dp))
-                AppIconRow(current = currentAppIcon, onSelect = onAppIconChange)
+                AppIconSection(
+                    current = currentAppIcon,
+                    onSelect = onAppIconChange,
+                    customIcons = customIcons,
+                    currentCustomId = currentCustomId,
+                    onPickCustom = onPickCustomIcon,
+                    onUseCustom = onUseCustomIcon,
+                    onRemoveCustom = onRemoveCustomIcon
+                )
             }
 
             SurfaceCard {
@@ -1059,74 +1096,234 @@ private fun AppearanceScreen(
 
 
 /**
- * 应用图标选择：5 个色块预览横排，选中项加对勾。
+ * 应用图标：一行 5 个圆 —— 安卓 / 北信科 / 自定义 / 用过的两张。
  *
- * 预览是**手绘色块 + 符号**，不是真的桌面图标——自适应图标在小尺寸下看不清细节，
- * 而且 Icon 资源没法直接当 Compose 的 Image 画。色块只表达「这一套的主色和形状」，
- * 真正长什么样回桌面看最准（那里有系统裁好的 mask）。
+ * 「自定义」那格没选过图时显示灰色加号，选过之后显示当前在用的那张，
+ * 点它随时可以换一张；右边两格是之前用过的，点一下切回去。
+ *
+ * 预设走 launcher alias（编译期资源），自定义走桌面快捷方式 ——
+ * 因为 alias 的图标运行期改不了，详见 [CustomIconStore] / [LauncherShortcut]。
  */
 @Composable
-private fun AppIconRow(
+private fun AppIconSection(
     current: AppIconManager.Icon,
-    onSelect: (AppIconManager.Icon) -> Unit
+    onSelect: (AppIconManager.Icon) -> Unit,
+    customIcons: List<CustomIconStore.Item>,
+    currentCustomId: String?,
+    onPickCustom: (Uri) -> Unit,
+    onUseCustom: (String) -> Unit,
+    onRemoveCustom: (String) -> Unit,
 ) {
-    val colors = MaterialTheme.colorScheme
-    val items = listOf(
-        AppIconManager.Icon.DEFAULT to Color(0xFF3DDC84),
-        AppIconManager.Icon.BOOK to Color(0xFF1565C0),
-        AppIconManager.Icon.CAP to Color(0xFF4527A0),
-        AppIconManager.Icon.GRID to Color(0xFF00897B),
-        AppIconManager.Icon.STAR to Color(0xFFC2185B),
-    )
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        items.forEach { (icon, color) ->
-            val selected = icon == current
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .clickable { onSelect(icon) },
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(52.dp)
-                        .clip(RoundedCornerShape(13.dp))
-                        .background(color)
-                        .then(
-                            if (selected) Modifier.border(2.dp, colors.primary, RoundedCornerShape(13.dp))
-                            else Modifier
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (selected) {
-                        Icon(
-                            imageVector = Icons.Default.Check,
-                            contentDescription = "已选中",
-                            tint = Color.White,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    } else {
-                        // 用主色的浅一档做一个小方块，暗示「图标形状不同」
-                        Box(
-                            modifier = Modifier
-                                .size(20.dp)
-                                .clip(RoundedCornerShape(5.dp))
-                                .background(Color.White.copy(alpha = 0.85f))
-                        )
-                    }
-                }
-                Spacer(Modifier.height(5.dp))
-                Text(
-                    text = icon.label,
-                    fontSize = 11.sp,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (selected) colors.primary else colors.onSurfaceVariant
+    val picker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri -> if (uri != null) onPickCustom(uri) }
+    val pickRequest = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+
+    // 当前在用的那张进第 3 格，其余按时间倒序占后两格
+    val currentItem = customIcons.firstOrNull { it.id == currentCustomId }
+    val history = customIcons.filter { it.id != currentCustomId }.take(2)
+
+    // 固定 5 等分列，左对齐：3 个时右边正好空出两格，加满历史也不会挤动前面的圆
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+        IconCell {
+            PresetIconSlot(
+                label = AppIconManager.Icon.ANDROID.label,
+                resId = R.mipmap.ic_launcher,
+                selected = current == AppIconManager.Icon.ANDROID,
+                onClick = { onSelect(AppIconManager.Icon.ANDROID) }
+            )
+        }
+        IconCell {
+            PresetIconSlot(
+                label = AppIconManager.Icon.BISTU.label,
+                resId = R.mipmap.ic_launcher_bistu,
+                selected = current == AppIconManager.Icon.BISTU,
+                onClick = { onSelect(AppIconManager.Icon.BISTU) }
+            )
+        }
+        IconCell {
+            CustomIconSlot(
+                item = currentItem,
+                label = "自定义",
+                selected = false,
+                onClick = { picker.launch(pickRequest) },
+                onRemove = null
+            )
+        }
+        IconCell {
+            history.getOrNull(0)?.let { item ->
+                CustomIconSlot(
+                    item = item,
+                    label = "用过",
+                    selected = false,
+                    onClick = { onUseCustom(item.id) },
+                    onRemove = { onRemoveCustom(item.id) }
                 )
             }
         }
+        IconCell {
+            history.getOrNull(1)?.let { item ->
+                CustomIconSlot(
+                    item = item,
+                    label = "用过",
+                    selected = false,
+                    onClick = { onUseCustom(item.id) },
+                    onRemove = { onRemoveCustom(item.id) }
+                )
+            }
+        }
+    }
+}
+
+private val ICON_SLOT_SIZE = 52.dp
+
+/** 一行 5 等分格：内容居中，空格就留白 */
+@Composable
+private fun RowScope.IconCell(content: @Composable () -> Unit) {
+    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.TopCenter) {
+        content()
+    }
+}
+
+/** 预设图标：真实 mipmap + 选中描边 */
+@Composable
+private fun PresetIconSlot(label: String, resId: Int, selected: Boolean, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .width(ICON_SLOT_SIZE)
+            .clickable(onClick = onClick)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(ICON_SLOT_SIZE)
+                .clip(CircleShape)
+                .then(
+                    if (selected) Modifier.border(2.dp, colors.primary, CircleShape) else Modifier
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            AndroidView(
+                factory = { ctx ->
+                    ImageView(ctx).apply {
+                        setImageResource(resId)
+                        scaleType = ImageView.ScaleType.FIT_CENTER
+                    }
+                },
+                modifier = Modifier
+                    .size(if (selected) 44.dp else 48.dp)
+                    .clip(CircleShape)
+            )
+        }
+        Spacer(Modifier.height(5.dp))
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            maxLines = 1,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (selected) colors.primary else colors.onSurfaceVariant
+        )
+    }
+}
+
+/**
+ * 自定义图标格：没图时是灰色加号，有图时显示那张图。
+ *
+ * @param onRemove 非空时右上角出现 ×（历史那两格才给删，当前这格点一下是换图）
+ */
+@Composable
+private fun CustomIconSlot(
+    item: CustomIconStore.Item?,
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    onRemove: (() -> Unit)?,
+) {
+    val colors = MaterialTheme.colorScheme
+    var thumb by remember(item?.file?.path) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(item?.file?.path) {
+        val file = item?.file ?: return@LaunchedEffect
+        thumb = withContext(Dispatchers.IO) {
+            CustomIconStore.decodeSquareFile(file, 128)?.asImageBitmap()
+        }
+    }
+
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(ICON_SLOT_SIZE)) {
+        Box(modifier = Modifier.size(ICON_SLOT_SIZE)) {
+            Box(
+                modifier = Modifier
+                    .size(ICON_SLOT_SIZE)
+                    .clip(CircleShape)
+                    .then(
+                        if (selected) Modifier.border(2.dp, colors.primary, CircleShape) else Modifier
+                    )
+                    .clickable(onClick = onClick),
+                contentAlignment = Alignment.Center
+            ) {
+                val bmp = thumb
+                when {
+                    bmp != null -> Image(
+                        bitmap = bmp,
+                        contentDescription = label,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(ICON_SLOT_SIZE)
+                            .clip(CircleShape)
+                    )
+                    item == null -> {
+                        // 灰加号
+                        Box(
+                            modifier = Modifier
+                                .size(ICON_SLOT_SIZE)
+                                .clip(CircleShape)
+                                .background(colors.onSurface.copy(alpha = 0.06f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Add,
+                                contentDescription = "选一张图做图标",
+                                tint = colors.onSurfaceVariant.copy(alpha = 0.55f),
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                    }
+                    else -> Box(
+                        modifier = Modifier
+                            .size(ICON_SLOT_SIZE)
+                            .clip(CircleShape)
+                            .background(colors.onSurface.copy(alpha = 0.08f))
+                    )
+                }
+            }
+            if (onRemove != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .size(18.dp)
+                        .clip(CircleShape)
+                        .background(colors.surface)
+                        .border(1.dp, colors.outline.copy(alpha = 0.4f), CircleShape)
+                        .clickable(onClick = onRemove),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "删除这张图标",
+                        tint = colors.onSurfaceVariant,
+                        modifier = Modifier.size(11.dp)
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(5.dp))
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            maxLines = 1,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (selected) colors.primary else colors.onSurfaceVariant
+        )
     }
 }
 
@@ -1704,7 +1901,8 @@ private fun AboutDialog(onDismiss: () -> Unit) {
                 )
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    text = "感谢为这个项目提供反馈的同学。",
+                    text = "Powered by Azurite & 待雪晴季\n" +
+                        "同时感谢所有为本项目做出贡献的同学们！！",
                     fontSize = 12.sp,
                     lineHeight = 19.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant

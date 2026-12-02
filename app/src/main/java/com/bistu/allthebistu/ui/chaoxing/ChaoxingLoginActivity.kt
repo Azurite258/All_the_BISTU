@@ -11,6 +11,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.clickable
@@ -276,6 +277,8 @@ class ChaoxingLoginActivity : ComponentActivity() {
         return web.apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
             // UA 保持系统默认：手机上的 WebView 本来就是移动 UA，和抓 Cookie 的环境一致
             setBackgroundColor(AndroidColor.TRANSPARENT)
             isVerticalScrollBarEnabled = false
@@ -318,12 +321,15 @@ class ChaoxingLoginActivity : ComponentActivity() {
      */
     private fun checkLoginDone(url: String?, onDone: () -> Boolean) {
         if (exiting || url == null) return
-        val onHome = url.contains("i.chaoxing.com") ||
-            url.contains("/space/") ||
-            url.contains("mooc1.chaoxing.com")
+        val uri = runCatching { android.net.Uri.parse(url) }.getOrNull() ?: return
+        val host = uri.host?.lowercase().orEmpty()
+        val path = uri.path.orEmpty()
+        val onHome = host == "i.chaoxing.com" ||
+            host == "mooc1.chaoxing.com" ||
+            (host.endsWith(".chaoxing.com") && path.startsWith("/space/"))
         if (!onHome) return
         val cookie = CookieManager.getInstance().getCookie("https://i.chaoxing.com").orEmpty()
-        if (!cookie.contains("_uid=") && !cookie.contains("UID=")) return
+        if (!ChaoxingSession.hasKeyCookie(mapOf("i.chaoxing.com" to cookie))) return
         exiting = true
         if (!onDone()) exiting = false
     }

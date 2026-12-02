@@ -7,6 +7,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.RoomDatabase
 import com.bistu.allthebistu.data.Course
 import com.bistu.allthebistu.data.ScheduleData
@@ -124,6 +125,29 @@ interface ScheduleDao {
     // ── 清空全部 ──
     @Query("DELETE FROM courses")
     suspend fun clearAllCourses()
+
+    @Transaction
+    suspend fun replaceSchedule(
+        termCode: String,
+        courses: List<CourseEntity>,
+        meta: ScheduleMetaEntity,
+        termWeeks: List<TermWeekEntity>
+    ) {
+        deleteCourses(termCode)
+        insertCourses(courses)
+        insertMeta(meta)
+        if (termWeeks.isNotEmpty()) {
+            deleteTermWeeks(termCode)
+            insertTermWeeks(termWeeks)
+        }
+    }
+
+    @Transaction
+    suspend fun clearAll() {
+        clearAllCourses()
+        clearAllMeta()
+        clearAllTermWeeks()
+    }
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -165,7 +189,11 @@ abstract class AppDatabase : RoomDatabase() {
 fun Course.toEntity(termCode: String): CourseEntity {
     // 主键包含课程码、星期、节次范围、教室
     // 不含周次：同一时间段的多段周次已在 ScheduleParser 里合并
-    val id = "${termCode}_${code}_${dayOfWeek}_${beginSection}_${endSection}_${room}"
+    val id = if (isArranged) {
+        "${termCode}_${code}_${dayOfWeek}_${beginSection}_${endSection}_${room}"
+    } else {
+        "${termCode}_unarranged_${code}_${name}_${teachClassId}"
+    }
     return CourseEntity(
         id = id,
         termCode = termCode,

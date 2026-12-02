@@ -180,8 +180,9 @@ fun TextbookReaderScreen(
                         maxLines = 1,
                         modifier = Modifier.weight(1f)
                     )
+                    val safeTotal = book.pageCount.coerceAtLeast(1)
                     val currentPage = (listState.firstVisibleItemIndex * perItem + 1)
-                        .coerceIn(1, book.pageCount)
+                        .coerceIn(1, safeTotal)
                     Text(
                         text = "$currentPage / ${book.pageCount}",
                         color = Color.White.copy(alpha = 0.72f),

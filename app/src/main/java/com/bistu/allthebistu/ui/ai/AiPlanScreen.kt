@@ -245,7 +245,7 @@ fun AiPlanScreen(
                             error = r; loading = false; return
                         }
 
-                        is AiResult.Ok -> StudyPlanner.parse(r.text, now)
+                        is AiResult.Ok -> StudyPlanner.parse(r.text, now, maxDays = d.days)
                     }
                 }
             }

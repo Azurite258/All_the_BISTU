@@ -76,11 +76,14 @@
             android:windowSoftInputMode="adjustResize" />
 
         <!--
-          自定义图标（我的 → 外观 → 应用图标）：
+          应用图标（我的 → 外观 → 应用图标）：
           launcher 入口放在 activity-alias 上，切换时只 enable 一个、disable 其余，
           MainActivity 本身永远 enabled —— 至少显式启动还能进得去。
           默认别名只是在 Manifest 里初始 enabled；切换后由 AppIconManager 保证
           恰好一个 alias 生效，它并不是常驻兜底（切换成功时同样会被禁用）。
+
+          注意：alias 的图标是**编译期资源**，运行期改不了。所以「自定义」图片走的是
+          桌面快捷方式（ShortcutManager），不在这里 —— 见 CustomIconStore / LauncherShortcut。
         -->
         <activity-alias
             android:name=".LauncherDefault"
@@ -96,51 +99,12 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
-            android:name=".LauncherBook"
+            android:name=".LauncherBistu"
             android:enabled="false"
             android:exported="true"
-            android:icon="@mipmap/ic_launcher_book"
+            android:icon="@mipmap/ic_launcher_bistu"
             android:label="@string/app_name"
-            android:roundIcon="@mipmap/ic_launcher_book"
-            android:targetActivity=".MainActivity">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity-alias>
-        <activity-alias
-            android:name=".LauncherCap"
-            android:enabled="false"
-            android:exported="true"
-            android:icon="@mipmap/ic_launcher_cap"
-            android:label="@string/app_name"
-            android:roundIcon="@mipmap/ic_launcher_cap"
-            android:targetActivity=".MainActivity">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity-alias>
-        <activity-alias
-            android:name=".LauncherGrid"
-            android:enabled="false"
-            android:exported="true"
-            android:icon="@mipmap/ic_launcher_grid"
-            android:label="@string/app_name"
-            android:roundIcon="@mipmap/ic_launcher_grid"
-            android:targetActivity=".MainActivity">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity-alias>
-        <activity-alias
-            android:name=".LauncherStar"
-            android:enabled="false"
-            android:exported="true"
-            android:icon="@mipmap/ic_launcher_star"
-            android:label="@string/app_name"
-            android:roundIcon="@mipmap/ic_launcher_star"
+            android:roundIcon="@mipmap/ic_launcher_bistu"
             android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

@@ -43,8 +43,11 @@ class BistuApp : Application() {
         // 退出登录时跟着一起清掉，否则换个人登录会看到上一个人的备注
         UserDataWipers.register("课程改动") { CoursePatchStore.wipe(this) }
 
-        // 自定义日程同理：是用户自己写的东西，退出登录要一起清掉
-        UserDataWipers.register("自定义日程") { EventStore.wipe(this) }
+        // 自定义日程同理：是用户自己写的东西，退出登录要一起清掉（含已排闹钟）
+        UserDataWipers.register("自定义日程") {
+            EventStore.wipe(this)
+            EventReminderScheduler.cancelAll(this)
+        }
 
         // 超星学习通是三样东西：WebView/OkHttp 的登录 Cookie、同步缓存
         // （作业标题、考试安排、通知未读数全是个人数据）、作业截止提醒的闹钟。

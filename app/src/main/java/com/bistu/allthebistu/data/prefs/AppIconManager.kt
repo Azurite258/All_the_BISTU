@@ -9,11 +9,15 @@ import com.bistu.allthebistu.data.log.AppLog
  * 应用图标（桌面 launcher 图标）。
  *
  * ## 原理
- * 真正的入口不是 `MainActivity`，而是 5 个 `activity-alias`（见 Manifest）：
- * `.LauncherDefault` / `.LauncherBook` / `.LauncherCap` / `.LauncherGrid` / `.LauncherStar`。
+ * 真正的入口不是 `MainActivity`，而是若干 `activity-alias`（见 Manifest）：
+ * `.LauncherDefault`（安卓）与 `.LauncherBistu`（北信科校徽）。
  * 同一时刻只让一个 alias 处于 enabled，桌面就显示它的 icon。
  * MainActivity 本身始终 enabled —— 万一所有 alias 都被系统搞成 disabled，
  * 至少显式启动还能进得去，不会出现「桌面图标点了没反应」。
+ *
+ * ## 这里为什么没有「自定义图片」
+ * alias 的图标是**编译进 APK 的资源**，运行期无法替换——重启 App、重启手机都不行，
+ * 因为读的还是同一份 APK。用户自选的图片只能走桌面快捷方式（见 `LauncherShortcut`）。
  *
  * ## 为什么要「读取当前」而不是只写 SettingsStore
  * 图标的 enabled 状态是**系统**持有的，用户也可能在别处改（恢复出厂、装旧版等）。
@@ -23,16 +27,13 @@ object AppIconManager {
 
     /** alias 的相对类名（拼到 packageName 后面就是完整 ComponentName） */
     enum class Icon(val aliasName: String, val label: String) {
-        DEFAULT(".LauncherDefault", "经典"),
-        BOOK(".LauncherBook", "书本"),
-        CAP(".LauncherCap", "学士帽"),
-        GRID(".LauncherGrid", "课表"),
-        STAR(".LauncherStar", "星芒");
+        ANDROID(".LauncherDefault", "安卓"),
+        BISTU(".LauncherBistu", "北信科");
 
         companion object {
             /** 按 alias 类名反查；认不出来一律回默认 */
             fun fromAlias(simpleName: String?): Icon =
-                entries.firstOrNull { it.aliasName.substringAfter('.') == simpleName } ?: DEFAULT
+                entries.firstOrNull { it.aliasName.substringAfter('.') == simpleName } ?: ANDROID
         }
     }
 
@@ -46,14 +47,14 @@ object AppIconManager {
      *
      * 关键点：`getComponentEnabledSetting` 对「从未被显式设置过」的组件返回
      * [PackageManager.COMPONENT_ENABLED_STATE_DEFAULT]，而不是 Manifest 里写的 enabled 值。
-     * 首次安装时 5 个 alias 全是 DEFAULT，其中只有 [Icon.DEFAULT] 在 Manifest 里是
-     * `android:enabled="true"`，其余 4 个是 false —— 所以 DEFAULT 状态只在 default 这一项上
+     * 首次安装时所有 alias 都是 DEFAULT 状态，其中只有 [Icon.ANDROID] 在 Manifest 里是
+     * `android:enabled="true"`，其余是 false —— 所以 DEFAULT 状态只在安卓这一项上
      * 算「生效」。切换过之后系统会记住显式值（目标 ENABLED、其余 DISABLED），正常命中即可。
      */
     fun current(context: Context): Icon {
         // 多入口同时生效属于异常态，界面只能显示一个：按枚举顺序取第一个，
         // 具体异常由 isHealthy() 报告，交给界面决定是否允许用户重新点一次修复
-        return Icon.entries.firstOrNull { isEffectivelyEnabled(context, it) } ?: Icon.DEFAULT
+        return Icon.entries.firstOrNull { isEffectivelyEnabled(context, it) } ?: Icon.ANDROID
     }
 
     /**
@@ -70,7 +71,7 @@ object AppIconManager {
     private fun isEffectivelyEnabled(context: Context, icon: Icon): Boolean {
         val state = componentState(context, icon)
         return state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED ||
-            (state == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT && icon == Icon.DEFAULT)
+            (state == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT && icon == Icon.ANDROID)
     }
 
     private fun componentState(context: Context, icon: Icon): Int {
@@ -137,13 +138,15 @@ object AppIconManager {
 
     /** 把 alias 恢复到 [previous] 描述的状态；尽力而为，单项失败只记日志 */
     private fun restore(context: Context, previous: List<Icon>) {
+        // 先启用要保留的入口（若异常态下为空则回退启用默认入口），再禁用其余，避免瞬间零入口
+        val toEnable = previous.ifEmpty { listOf(Icon.ANDROID) }
+        for (icon in toEnable) {
+            setState(context, icon, PackageManager.COMPONENT_ENABLED_STATE_ENABLED)
+        }
         for (icon in Icon.entries) {
-            val state = if (icon in previous) {
-                PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-            } else {
-                PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+            if (icon !in toEnable) {
+                setState(context, icon, PackageManager.COMPONENT_ENABLED_STATE_DISABLED)
             }
-            setState(context, icon, state)
         }
     }
 

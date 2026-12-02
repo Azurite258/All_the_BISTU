@@ -80,18 +80,22 @@ class EventStore(context: Context) {
     }
 
     private suspend fun persist(value: List<UserEvent>) = withContext(Dispatchers.IO) {
-        runCatching {
+        val ok = runCatching {
+            val payload = json.encodeToString(serializer, value)
             val tmp = File(file.parentFile, "$FILE_NAME.tmp")
-            tmp.writeText(json.encodeToString(serializer, value))
-            if (file.exists() && !file.delete()) {
-                AppLog.w(TAG, "旧日程文件删不掉，直接覆盖")
+            java.io.FileOutputStream(tmp).use { fos ->
+                fos.write(payload.toByteArray(Charsets.UTF_8))
+                fos.flush()
+                runCatching { fos.fd.sync() }
             }
             if (!tmp.renameTo(file)) {
-                file.writeText(tmp.readText())
+                file.writeText(payload)
                 tmp.delete()
             }
-        }.onFailure { AppLog.w(TAG, "日程写入失败: ${it.message}") }
-        _events.value = value
+        }.onFailure { AppLog.w(TAG, "日程写入失败: ${it.message}") }.isSuccess
+        if (ok) {
+            _events.value = value
+        }
     }
 
     private fun readFromDisk(): List<UserEvent> {
@@ -111,10 +115,23 @@ class EventStore(context: Context) {
         private const val TITLE_MAX = 60
         private const val NOTE_MAX = 500
 
-        /** 退出登录时清空（日程属于个人数据） */
+        @Volatile
+        private var sharedInstance: EventStore? = null
+
+        /** 进程内共享实例，避免界面、提醒调度器与退出清理各自持有不同内存态 */
+        fun getInstance(context: Context): EventStore =
+            sharedInstance ?: synchronized(this) {
+                sharedInstance ?: EventStore(context.applicationContext).also { sharedInstance = it }
+            }
+
+        /** 退出登录时清空（同时清空磁盘与内存，避免旧账号日程在新账号保存时复活） */
         suspend fun wipe(context: Context) {
+            sharedInstance?.clear()
             withContext(Dispatchers.IO) {
-                runCatching { File(context.applicationContext.filesDir, FILE_NAME).delete() }
+                val dir = context.applicationContext.filesDir
+                runCatching { File(dir, FILE_NAME).delete() }
+                runCatching { File(dir, "$FILE_NAME.tmp").delete() }
+                runCatching { File(dir, "$FILE_NAME.bad").delete() }
             }
         }
     }

@@ -18,19 +18,24 @@ internal object BoundedTextReader {
 
     fun read(file: File, maxBytes: Int): Result {
         require(maxBytes > 0) { "maxBytes must be positive" }
-        val length = file.length().coerceAtLeast(0L)
-        val limit = minOf(maxBytes.toLong(), length).toInt()
-        val buffer = ByteArray(limit)
-        var read = 0
+        val buffer = java.io.ByteArrayOutputStream()
+        val chunk = ByteArray(minOf(maxBytes, 8192))
+        var total = 0
+        var truncated = false
         file.inputStream().use { input ->
-            while (read < limit) {
-                val n = input.read(buffer, read, limit - read)
+            while (total < maxBytes) {
+                val toRead = minOf(chunk.size, maxBytes - total)
+                val n = input.read(chunk, 0, toRead)
                 if (n <= 0) break
-                read += n
+                buffer.write(chunk, 0, n)
+                total += n
+            }
+            if (total == maxBytes) {
+                truncated = input.read() != -1
             }
         }
         // 截断点可能落在多字节字符中间：UTF-8 解码用替换符收尾，不会抛异常
-        val text = String(buffer, 0, read, Charsets.UTF_8)
-        return Result(text, read, truncated = read.toLong() < length)
+        val text = String(buffer.toByteArray(), Charsets.UTF_8)
+        return Result(text, total, truncated = truncated)
     }
 }

@@ -163,7 +163,14 @@ fun FloatingBottomBar(
     // 高 60（iOS 64）、圆角 = --r-card（iOS 全胶囊）、左右 12（iOS 14）、底部 14。
     // 之前把六套都当成了胶囊，是错的。
     val barHeight = metrics.dockHeight
-    val barShape = RoundedCornerShape(metrics.dockRadius)
+    // iOS 那档是**真胶囊**：圆角必须等于高度一半，不能吃 metrics 里那个 32dp 的常量，
+    // 否则调高度时圆角和高度脱钩，直边与拐角的斜率对不上（看起来「曲率难受」）。
+    // 其余五套按方向稿是圆角矩形，用 metrics.dockRadius。
+    val barShape = if (metrics.dockPill == DockPill.GLASS_WHITE) {
+        RoundedCornerShape(barHeight / 2)
+    } else {
+        RoundedCornerShape(metrics.dockRadius)
+    }
     val innerPadding = 6.dp
     val buttonHeight = if (metrics.dockPill == DockPill.GLASS_WHITE) 48.dp else 46.dp
     // 选中块圆角 = --r-inner，只有 iOS 是胶囊
@@ -251,9 +258,9 @@ fun FloatingBottomBar(
                                     .background(pillColor, pillShape)
                                     // 方向稿 inset 0 1px 0 #FFFFFF：只有上沿是全白，下沿不反光
                                     .glassEdge(
-                                        radius = buttonHeight / 2,
+                                        shape = pillShape,
                                         topAlpha = 1f,
-                                        bottomAlpha = 0f
+                                        edgeAlpha = 0f
                                     )
                             } else {
                                 Modifier.background(pillColor, pillShape)

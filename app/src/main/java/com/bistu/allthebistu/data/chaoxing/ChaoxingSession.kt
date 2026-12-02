@@ -3,9 +3,6 @@ package com.bistu.allthebistu.data.chaoxing
 import android.content.Context
 import android.content.SharedPreferences
 import android.webkit.CookieManager
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import com.bistu.allthebistu.data.log.AppLog
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -36,6 +33,8 @@ class ChaoxingSession(context: Context) {
      *
      * 必须声明在 [_loggedIn] 之前：后者初始化时就会读 Cookie，缓存字段得先就位。
      */
+    private val cacheLock = Any()
+
     @Volatile
     private var cookieCache: Map<String, String>? = null
 
@@ -44,20 +43,30 @@ class ChaoxingSession(context: Context) {
     /** 界面观察这个：登录/退出后立刻变，不用手动刷新 */
     val loggedIn: StateFlow<Boolean> = _loggedIn.asStateFlow()
 
+    private val _accountId = MutableStateFlow(extractUid(loadMap()))
+
+    /** 当前登录的超星账号标识（来自 _uid / UID），用于区分换号 */
+    val accountId: StateFlow<String?> = _accountId.asStateFlow()
+
+    /** 会话快照指纹：每次重新登录或清空都会变化，供同步协程核对是否已换号 */
+    fun sessionFingerprint(): String {
+        val map = loadMap()
+        if (!hasKeyCookie(map)) return ""
+        val uid = extractUid(map).orEmpty()
+        val digest = map.entries.sortedBy { it.key }.joinToString("|") { "${it.key}=${it.value.hashCode()}" }
+        return "$uid:${digest.hashCode()}"
+    }
+
     /**
      * 监听落盘的 Cookie 变化。
-     *
-     * 进程里存在**多个** [ChaoxingSession] 实例：主页一个（`remember` 出来的）、登录页一个。
-     * 它们共享同一份 SharedPreferences，但 `_loggedIn` 是各自的内存状态——
-     * 登录页写盘后，主页那个实例的 StateFlow 仍然停在 false，
-     * 于是「登录成功了，返回后还是显示未登录，重启 App 才正常」。
-     * 加这个监听，任何实例写盘，其余实例的登录态立刻同步。
      */
     private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == KEY_COOKIES) {
-            // 磁盘变了，内存里那份解析结果立刻作废（否则会一直用旧 Cookie 发请求）
-            cookieCache = null
-            val value = hasKeyCookie()
+            synchronized(cacheLock) { cookieCache = null }
+            val map = loadMap()
+            val value = hasKeyCookie(map)
+            val uid = extractUid(map)
+            if (uid != _accountId.value) _accountId.value = uid
             if (value != _loggedIn.value) {
                 _loggedIn.value = value
                 AppLog.d(TAG, "登录态变化：$value")
@@ -78,9 +87,11 @@ class ChaoxingSession(context: Context) {
         }
         val obj = JSONObject()
         cleaned.forEach { (host, header) -> obj.put(host, header) }
+        val normalized = cleaned.entries.associate { (k, v) -> k.trim().lowercase() to v }
         prefs.edit().putString(KEY_COOKIES, obj.toString()).commit()
-        cookieCache = null
-        _loggedIn.value = hasKeyCookie()
+        synchronized(cacheLock) { cookieCache = normalized }
+        _accountId.value = extractUid(normalized)
+        _loggedIn.value = hasKeyCookie(normalized)
         AppLog.d(TAG, "save: 保存 ${cleaned.size} 个域名的 Cookie，登录态=${_loggedIn.value}")
     }
 
@@ -90,63 +101,92 @@ class ChaoxingSession(context: Context) {
      * 匹配顺序：同域名 → 父域名（`.chaoxing.com` 这种通配）→ 空。
      * 学习通的业务域名都是 *.chaoxing.com，所以父域名兜底命中率很高。
      */
-    fun cookieHeaderFor(host: String): String {
-        val map = loadMap()
-        map[host]?.let { return it }
-        // 逐级往上找父域：mooc1-api.chaoxing.com -> chaoxing.com
-        val parts = host.split('.')
-        for (i in 1 until parts.size) {
-            val parent = parts.drop(i).joinToString(".")
-            map[parent]?.let { return it }
-        }
-        // 再退一步：任何以我们手里 key 结尾的域
-        map.entries.firstOrNull { host.endsWith(it.key) }?.let { return it.value }
-        return ""
-    }
+    fun cookieHeaderFor(host: String): String = matchCookieHeader(loadMap(), host)
 
     fun clear() {
         prefs.edit().remove(KEY_COOKIES).commit()
-        cookieCache = null
+        synchronized(cacheLock) { cookieCache = emptyMap() }
         // WebView 的 Cookie 是**另一套存储**，只清 SharedPreferences 的话，
         // 「退出登录 → 重新登录」会带着旧会话直接进首页，连登录框都看不到。
         runCatching {
-            CookieManager.getInstance().removeAllCookies(null)
-            CookieManager.getInstance().flush()
+            val cm = CookieManager.getInstance()
+            cm.removeAllCookies { runCatching { cm.flush() } }
+            cm.flush()
         }
+        _accountId.value = null
         _loggedIn.value = false
         AppLog.d(TAG, "clear: 已退出超星登录（含 WebView Cookie）")
     }
 
-    private fun loadMap(): Map<String, String> {
-        // 每个请求都要调一次 cookieHeaderFor（还带 CookieJar 的双份调用），
-        // 一次同步就是上百次 JSON 解析。这里缓存解析结果，落盘变化时由 prefListener 置空。
-        cookieCache?.let { return it }
-        val raw = prefs.getString(KEY_COOKIES, null)
-        val parsed = if (raw == null) {
-            emptyMap()
-        } else {
-            runCatching {
-                val obj = JSONObject(raw)
-                obj.keys().asSequence().associateWith { obj.optString(it, "") }
-            }.getOrElse {
-                AppLog.w(TAG, "loadMap 解析失败: ${it.message}")
-                emptyMap()
-            }
-        }
-        cookieCache = parsed
-        return parsed
+    fun close() {
+        runCatching { prefs.unregisterOnSharedPreferenceChangeListener(prefListener) }
     }
 
-    /** 关键 Cookie：学习通登录后一定有 _uid / UID，用来判断"是不是真的登录了" */
-    private fun hasKeyCookie(): Boolean {
-        val all = loadMap().values.joinToString(";")
-        return all.contains("_uid=") || all.contains("UID=")
+    private fun loadMap(): Map<String, String> {
+        cookieCache?.let { return it }
+        synchronized(cacheLock) {
+            cookieCache?.let { return it }
+            val raw = prefs.getString(KEY_COOKIES, null)
+            val parsed = if (raw == null) {
+                emptyMap()
+            } else {
+                runCatching {
+                    val obj = JSONObject(raw)
+                    obj.keys().asSequence().associate { it.trim().lowercase() to obj.optString(it, "") }
+                }.getOrElse {
+                    AppLog.w(TAG, "loadMap 解析失败: ${it.message}")
+                    emptyMap()
+                }
+            }
+            cookieCache = parsed
+            return parsed
+        }
     }
+
+    /** 关键 Cookie：学习通登录后一定有非空 _uid / UID */
+    private fun hasKeyCookie(): Boolean = hasKeyCookie(loadMap())
 
     companion object {
         private const val TAG = "ChaoxingSession"
         private const val PREFS_NAME = "chaoxing_session"
         private const val KEY_COOKIES = "cookies_by_host"
+
+        /**
+         * 严格按完整域名标签匹配 Cookie 头：
+         * 同域名 → 合法父域名（带 `.` 边界），绝不把 `evilchaoxing.com` 误匹配到 `chaoxing.com`。
+         */
+        fun matchCookieHeader(map: Map<String, String>, host: String): String {
+            val normalizedHost = host.trim().lowercase().trimEnd('.')
+            if (normalizedHost.isEmpty() || map.isEmpty()) return ""
+            val normalizedMap = map.entries.associate { (k, v) -> k.trim().lowercase().trimStart('.') to v }
+            normalizedMap[normalizedHost]?.let { return it }
+            val parts = normalizedHost.split('.')
+            for (i in 1 until parts.size) {
+                val parent = parts.drop(i).joinToString(".")
+                if (parent.contains('.')) {
+                    normalizedMap[parent]?.let { return it }
+                }
+            }
+            return ""
+        }
+
+        /** 从按域名分组的 Cookie 中提取当前超星账号 ID（_uid / UID） */
+        fun extractUid(map: Map<String, String>): String? {
+            for (header in map.values) {
+                for (part in header.split(';')) {
+                    val eq = part.indexOf('=')
+                    if (eq <= 0) continue
+                    val name = part.substring(0, eq).trim()
+                    val value = part.substring(eq + 1).trim()
+                    if ((name == "_uid" || name == "UID") && value.isNotEmpty()) {
+                        return value
+                    }
+                }
+            }
+            return null
+        }
+
+        fun hasKeyCookie(map: Map<String, String>): Boolean = extractUid(map) != null
 
         /** 登录后要从 WebView 里抓 Cookie 的域名清单 */
         val HOSTS = listOf(

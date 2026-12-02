@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
@@ -53,6 +54,7 @@ class TextbookImporter(
                 tmp.outputStream().use { out ->
                     val buf = ByteArray(64 * 1024)
                     while (true) {
+                        kotlinx.coroutines.currentCoroutineContext().ensureActive()
                         val n = input.read(buf)
                         if (n <= 0) break
                         out.write(buf, 0, n)
@@ -71,6 +73,11 @@ class TextbookImporter(
                 return@withContext Result.Failure(name, reason)
             }
 
+            if (pageCount <= 0) {
+                tmp.delete()
+                return@withContext Result.Failure(name, "PDF 没有可显示的页面")
+            }
+
             val finalFile = File(store.fileOf(Textbook(fileName = targetName)).parentFile, targetName)
             if (!tmp.renameTo(finalFile)) {
                 tmp.delete()
@@ -87,6 +94,9 @@ class TextbookImporter(
                 addedAt = System.currentTimeMillis()
             )
             Result.Success(textbook)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            tmp?.let { runCatching { it.delete() } }
+            throw e
         } catch (e: Exception) {
             tmp?.let { runCatching { it.delete() } }
             Result.Failure(queryName(uri) ?: "未知文件", e.message ?: "导入失败")

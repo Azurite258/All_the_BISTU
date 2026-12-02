@@ -19,9 +19,9 @@ class ChaoxingStore(context: Context) {
 
     private val file = File(context.applicationContext.filesDir, FILE_NAME)
 
-    fun load(): SyncReport? {
+    fun load(): SyncReport? = synchronized(ioLock) {
         if (!file.exists()) return null
-        return runCatching {
+        runCatching {
             val text = file.readText()
             ChaoxingReportCodec.decode(text).also { report ->
                 if (report == null) AppLog.w(TAG, "缓存解析不出来，忽略（下次同步会覆盖）")
@@ -32,26 +32,34 @@ class ChaoxingStore(context: Context) {
         }
     }
 
-    fun save(report: SyncReport) {
+    fun save(report: SyncReport) = synchronized(ioLock) {
+        var tmp: File? = null
         runCatching {
-            // 先写临时文件再改名：写到一半被杀掉不会留下半截 JSON
-            val tmp = File(file.parentFile, "$FILE_NAME.tmp")
-            tmp.writeText(ChaoxingReportCodec.encode(report))
-            if (!tmp.renameTo(file)) {
-                file.writeText(tmp.readText())
-                tmp.delete()
+            val payload = ChaoxingReportCodec.encode(report)
+            tmp = File.createTempFile("chaoxing_report_", ".tmp", file.parentFile)
+            java.io.FileOutputStream(tmp!!).use { fos ->
+                fos.write(payload.toByteArray(Charsets.UTF_8))
+                fos.flush()
+                runCatching { fos.fd.sync() }
+            }
+            if (!tmp!!.renameTo(file)) {
+                file.writeText(payload)
             }
         }.onFailure {
             AppLog.w(TAG, "写缓存失败：${it.javaClass.simpleName}: ${it.message}")
         }
+        tmp?.let { if (it.exists()) runCatching { it.delete() } }
+        Unit
     }
 
-    fun clear() {
+    fun clear() = synchronized(ioLock) {
         runCatching { file.delete() }
+        Unit
     }
 
     private companion object {
         const val TAG = "ChaoxingStore"
         const val FILE_NAME = "chaoxing_report.json"
+        val ioLock = Any()
     }
 }

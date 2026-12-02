@@ -103,15 +103,14 @@ object AiClient {
             )
         }
 
-        val url = AiConfig.sanitizeBaseUrl(config.baseUrl) + "/chat/completions"
-        val request = Request.Builder()
-            .url(url)
-            .header("Authorization", "Bearer ${config.apiKey.trim()}")
-            .header("Content-Type", "application/json")
-            .post(payload.toString().toRequestBody(JSON_MEDIA))
-            .build()
-
         try {
+            val url = AiConfig.sanitizeBaseUrl(config.baseUrl) + "/chat/completions"
+            val request = Request.Builder()
+                .url(url)
+                .header("Authorization", "Bearer ${config.apiKey.trim()}")
+                .header("Content-Type", "application/json")
+                .post(payload.toString().toRequestBody(JSON_MEDIA))
+                .build()
             client.newCall(request).execute().use { response ->
                 val body = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
@@ -136,9 +135,14 @@ object AiClient {
         } catch (e: IOException) {
             AppLog.w(TAG, "网络错误: ${e.javaClass.simpleName}: ${e.message}")
             AiResult.Err("网络请求失败", "${e.javaClass.simpleName}: ${e.message}")
-        } catch (t: Throwable) {
-            AppLog.w(TAG, "调用异常: ${t.javaClass.simpleName}: ${t.message}")
-            AiResult.Err("调用出错了", "${t.javaClass.simpleName}: ${t.message}")
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: IllegalArgumentException) {
+            AppLog.w(TAG, "接口地址非法: ${e.message}")
+            AiResult.Err("接口地址格式不对", "请检查设置里的自定义接口地址")
+        } catch (e: Exception) {
+            AppLog.w(TAG, "调用异常: ${e.javaClass.simpleName}: ${e.message}")
+            AiResult.Err("调用出错了", "${e.javaClass.simpleName}: ${e.message}")
         }
     }
 

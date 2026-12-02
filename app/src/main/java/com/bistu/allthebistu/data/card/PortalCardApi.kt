@@ -176,18 +176,19 @@ object PortalCardApi {
             }
 
             // ── 1. 卡片列表，找一卡通那张的 id ──
-            val itemsResp = client.newCall(
+            val itemsCode = client.newCall(
                 Request.Builder().url(PORTAL_BASE + ITEMS_PATH).get().build()
-            ).execute()
-            rawItems = itemsResp.body?.string().orEmpty()
-            log.appendLine("items ${itemsResp.code} (${rawItems.length} 字符)")
-            itemsResp.close()
+            ).execute().use { resp ->
+                rawItems = resp.body?.string().orEmpty()
+                log.appendLine("items ${resp.code} (${rawItems.length} 字符)")
+                resp.code
+            }
 
-            if (itemsResp.code != 200) {
+            if (itemsCode != 200) {
                 return@withContext Overview(
                     balance = null, monthSpent = 0.0, records = emptyList(), totalPages = 0,
                     log = log.toString(),
-                    error = "门户会话没建立（items HTTP ${itemsResp.code}）",
+                    error = "门户会话没建立（items HTTP $itemsCode）",
                     rawItems = rawItems.take(500)
                 )
             }
@@ -198,26 +199,36 @@ object PortalCardApi {
             // ── 2. 当月消费总额 ──
             var monthSpent = 0.0
             if (cardId != null) {
-                val detailResp = client.newCall(
+                val detailOk = client.newCall(
                     Request.Builder()
                         .url("$PORTAL_BASE/personal/frontend/data/detail?id=$cardId")
                         .get().build()
-                ).execute()
-                rawDetail = detailResp.body?.string().orEmpty()
-                log.appendLine("detail ${detailResp.code} (${rawDetail.length} 字符)")
-                detailResp.close()
-                monthSpent = parseMonthSpent(rawDetail)
+                ).execute().use { resp ->
+                    rawDetail = resp.body?.string().orEmpty()
+                    log.appendLine("detail ${resp.code} (${rawDetail.length} 字符)")
+                    resp.isSuccessful
+                }
+                if (detailOk) monthSpent = parseMonthSpent(rawDetail)
             }
 
             // ── 3. 流水（同时带回余额）──
-            val recordsResp = client.newCall(
+            val recordsCode = client.newCall(
                 Request.Builder()
                     .url("$PORTAL_BASE$RECORDS_PATH?page=1&pageSize=$PAGE_SIZE")
                     .get().build()
-            ).execute()
-            rawRecords = recordsResp.body?.string().orEmpty()
-            log.appendLine("card_records ${recordsResp.code} (${rawRecords.length} 字符)")
-            recordsResp.close()
+            ).execute().use { resp ->
+                rawRecords = resp.body?.string().orEmpty()
+                log.appendLine("card_records ${resp.code} (${rawRecords.length} 字符)")
+                resp.code
+            }
+            if (recordsCode !in 200..299) {
+                return@withContext Overview(
+                    balance = null, monthSpent = monthSpent, records = emptyList(), totalPages = 0,
+                    log = log.toString(),
+                    error = "流水接口异常（HTTP $recordsCode）",
+                    rawItems = rawItems, rawDetail = rawDetail, rawRecords = rawRecords.take(500)
+                )
+            }
 
             val (records, totalPages) = parseRecords(rawRecords)
             val (status, expiry) = parseMeta(rawRecords)
@@ -238,6 +249,8 @@ object PortalCardApi {
                 rawDetail = rawDetail,
                 rawRecords = rawRecords
             )
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             AppLog.e(TAG, "fetch 失败", e)
             Overview(

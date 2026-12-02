@@ -162,10 +162,7 @@ class WebViewLoginActivity : ComponentActivity() {
         // 允许 WebView 保存 Cookie（重要：登录态靠它）
         CookieManager.getInstance().setAcceptCookie(true)
 
-        // 启用 WebView 远程调试：电脑 Chrome 打开 chrome://inspect 即可调试
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.KITKAT) {
-            WebView.setWebContentsDebuggingEnabled(true)
-        }
+        // 不在正式代码中无条件开启进程级 WebView 远程调试
 
         setContent {
             Study1Theme {
@@ -341,7 +338,7 @@ class WebViewLoginActivity : ComponentActivity() {
                                             if (url.contains(TARGET_HOST)) {
                                                 val cookie = CookieManager.getInstance()
                                                     .getCookie(url)
-                                                AppLog.d(TAG, "Cookie: ${cookie?.take(200)}")
+                                                AppLog.d(TAG, "Cookie 已读取，长度=${cookie?.length ?: 0}")
 
                                                 if (!cookie.isNullOrBlank()) {
                                                     cookieResult = cookie
@@ -369,7 +366,7 @@ class WebViewLoginActivity : ComponentActivity() {
                                             error: android.net.http.SslError
                                         ) {
                                             AppLog.e(TAG, "SSL 错误: ${error.url} - ${error.primaryError}")
-                                            handler.proceed()   // 测试用：忽略证书错误
+                                            handler.cancel()
                                         }
 
                                         // 捕获 HTTP 错误

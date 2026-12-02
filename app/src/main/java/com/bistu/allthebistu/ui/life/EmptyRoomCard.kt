@@ -232,10 +232,9 @@ private fun EmptyRoomSheet(onDismiss: () -> Unit) {
                             }.onSuccess {
                                 RoomLessonCache.put(key, it)
                             }.onFailure {
+                                if (it is kotlinx.coroutines.CancellationException) throw it
                                 AppLog.w("EmptyRoom", "教室 ${room.name} 课表失败: ${it.message}")
                                 failed += room.name
-                                // 失败也写空缓存，避免切楼回来又重试一遍把界面卡住
-                                RoomLessonCache.put(key, emptyList())
                             }
                             done++
                             progress = done to missing.size

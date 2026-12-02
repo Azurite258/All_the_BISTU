@@ -60,7 +60,7 @@ object DumpExporter {
     }
 
     private fun packageAndShare(context: Context) {
-        val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
+        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
         val outDir = File(context.cacheDir, "diagnostics").apply { mkdirs() }
         // 和 AppLog.share 共用目录，先清掉旧的，避免一次发出好几份历史包
         outDir.listFiles()?.filter { it.name.startsWith("api-dumps-") }?.forEach { it.delete() }
@@ -96,7 +96,12 @@ object DumpExporter {
                             hitLimit = true
                             break@outer
                         }
-                        val result = BoundedTextReader.read(f, budget)
+                        val result = runCatching { BoundedTextReader.read(f, budget) }.getOrNull()
+                        if (result == null) {
+                            out.appendLine()
+                            out.appendLine(">>> ${f.name}（读取失败，文件可能已被清理）")
+                            continue
+                        }
                         out.appendLine()
                         out.appendLine(">>> ${f.name}（${f.length()} 字节）")
                         out.appendLine(result.text)

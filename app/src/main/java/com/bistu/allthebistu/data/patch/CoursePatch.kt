@@ -1,5 +1,7 @@
 package com.bistu.allthebistu.data.patch
 
+import com.bistu.allthebistu.ui.schedule.PeriodTimes
+
 import com.bistu.allthebistu.data.Course
 import com.bistu.allthebistu.data.ScheduleData
 import kotlinx.serialization.Serializable
@@ -178,10 +180,15 @@ object CoursePatchLogic {
             patch?.hiddenWeeks?.forEach { weeks.remove(it) }
             if (weeks.isEmpty()) return@forEach
 
+            val newBegin = patch?.beginSection ?: original.beginSection
+            val newEnd = patch?.endSection ?: original.endSection
+            val sectionChanged = newBegin != original.beginSection || newEnd != original.endSection
             out += original.copy(
                 dayOfWeek = patch?.dayOfWeek ?: original.dayOfWeek,
-                beginSection = patch?.beginSection ?: original.beginSection,
-                endSection = patch?.endSection ?: original.endSection,
+                beginSection = newBegin,
+                endSection = newEnd,
+                beginTime = if (sectionChanged) PeriodTimes.of(newBegin)?.startTime ?: original.beginTime else original.beginTime,
+                endTime = if (sectionChanged) PeriodTimes.of(newEnd)?.endTime ?: original.endTime else original.endTime,
                 room = patch?.room ?: original.room,
                 teacher = patch?.teacher ?: original.teacher,
                 weeks = weeks,
@@ -197,6 +204,8 @@ object CoursePatchLogic {
             patch?.hiddenWeeks?.forEach { weeks.remove(it) }
             if (weeks.isEmpty()) return@forEach
 
+            val cloneBegin = patch?.beginSection ?: clone.beginSection
+            val cloneEnd = patch?.endSection ?: clone.endSection
             out += Course(
                 name = clone.name,
                 code = clone.code,
@@ -206,10 +215,10 @@ object CoursePatchLogic {
                 campus = clone.campus,
                 weeks = weeks,
                 dayOfWeek = patch?.dayOfWeek ?: clone.dayOfWeek,
-                beginSection = patch?.beginSection ?: clone.beginSection,
-                endSection = patch?.endSection ?: clone.endSection,
-                beginTime = "",
-                endTime = "",
+                beginSection = cloneBegin,
+                endSection = cloneEnd,
+                beginTime = PeriodTimes.of(cloneBegin)?.startTime.orEmpty(),
+                endTime = PeriodTimes.of(cloneEnd)?.endTime.orEmpty(),
                 colorHex = clone.colorHex,
                 teachClassId = clone.teachClassId,
                 patchKey = clone.patchKey,

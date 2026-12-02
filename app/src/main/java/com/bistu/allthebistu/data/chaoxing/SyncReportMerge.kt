@@ -13,6 +13,27 @@ package com.bistu.allthebistu.data.chaoxing
 object SyncReportMerge {
 
     fun merge(fresh: SyncReport, previous: SyncReport?): SyncReport {
+        // 整体同步失败时绝不覆盖旧缓存数据
+        if (fresh.fatal != null && previous != null) {
+            return previous.copy(fatal = fresh.fatal)
+        }
+
+        // 单门课同步失败时，按 (courseId, classId) 保留该教学班上次拉到的作业，避免偶发失败把旧作业清空
+        val prevByClass = previous?.courses.orEmpty()
+            .associateBy { it.course.courseId to it.course.classId }
+        val mergedCourses = fresh.courses.map { item ->
+            if (item.error != null && item.works.isEmpty()) {
+                val old = prevByClass[item.course.courseId to item.course.classId]
+                if (old != null && old.works.isNotEmpty()) {
+                    item.copy(works = old.works)
+                } else {
+                    item
+                }
+            } else {
+                item
+            }
+        }
+
         val previousExams = previous?.exams.orEmpty()
         val previousNotices = previous?.notices.orEmpty()
 
@@ -25,6 +46,7 @@ object SyncReportMerge {
             (noticeFailed || (noticePartial && fresh.notices.size < previousNotices.size))
 
         return fresh.copy(
+            courses = mergedCourses,
             exams = if (fresh.exams.isEmpty()) previousExams else fresh.exams,
             examError = if (fresh.exams.isEmpty()) previous?.examError else fresh.examError,
             notices = if (keepPreviousNotices) previousNotices else fresh.notices,

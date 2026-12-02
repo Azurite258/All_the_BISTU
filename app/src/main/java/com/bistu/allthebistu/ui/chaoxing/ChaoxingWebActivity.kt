@@ -198,12 +198,26 @@ class ChaoxingWebActivity : ComponentActivity() {
         return web.apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
             settings.useWideViewPort = true
             settings.loadWithOverviewMode = true
             // 详情页里有附件预览，允许混合内容，否则 http 资源会被拦成空白
             settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             setBackgroundColor(AndroidColor.WHITE)
             webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(
+                    view: WebView?,
+                    request: android.webkit.WebResourceRequest?
+                ): Boolean {
+                    val uri = request?.url ?: return false
+                    val scheme = uri.scheme?.lowercase().orEmpty()
+                    if (scheme != "http" && scheme != "https") {
+                        return true
+                    }
+                    return false
+                }
+
                 override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                     super.onPageStarted(view, url, favicon)
                 }
@@ -251,13 +265,16 @@ class ChaoxingWebActivity : ComponentActivity() {
                     !it.isWhitespace() && it != '"' && it != '\'' && it != ',' && it != '}'
                 }
             }
-            return when {
-                s.startsWith("http") -> s
+            val candidate = when {
+                s.startsWith("https://", ignoreCase = true) || s.startsWith("http://", ignoreCase = true) -> s
                 s.startsWith("//") -> "https:$s"
                 s.startsWith("/") -> "https://mooc1.chaoxing.com$s"
-                s.contains(".") -> "https://$s"
-                else -> null
+                s.contains(".") && !s.contains("://") -> "https://$s"
+                else -> return null
             }
+            val uri = runCatching { android.net.Uri.parse(candidate) }.getOrNull() ?: return null
+            val scheme = uri.scheme?.lowercase().orEmpty()
+            return if ((scheme == "https" || scheme == "http") && !uri.host.isNullOrBlank()) candidate else null
         }
     }
 }

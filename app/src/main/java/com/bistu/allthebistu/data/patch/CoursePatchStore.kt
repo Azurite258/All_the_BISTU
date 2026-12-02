@@ -86,14 +86,16 @@ class CoursePatchStore(context: Context) {
 
     private suspend fun writeToDisk(value: CoursePatches) = withContext(Dispatchers.IO) {
         runCatching {
+            val payload = json.encodeToString(CoursePatches.serializer(), value)
             val tmp = File(file.parentFile, "$FILE_NAME.tmp")
-            tmp.writeText(json.encodeToString(CoursePatches.serializer(), value))
-            if (file.exists() && !file.delete()) {
-                AppLog.w(TAG, "旧改动文件删不掉，直接覆盖")
+            java.io.FileOutputStream(tmp).use { fos ->
+                fos.write(payload.toByteArray(Charsets.UTF_8))
+                fos.flush()
+                runCatching { fos.fd.sync() }
             }
             if (!tmp.renameTo(file)) {
                 // 少数机型上 rename 会失败（跨挂载点），退回直接覆写
-                file.writeText(tmp.readText())
+                file.writeText(payload)
                 tmp.delete()
             }
         }.onFailure {

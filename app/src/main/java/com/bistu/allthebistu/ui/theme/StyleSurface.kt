@@ -91,9 +91,9 @@ fun Modifier.styleCard(
             if (m.cardStyle == CardStyle.GLASS) {
                 val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
                 Modifier.glassEdge(
-                    m.cardRadius,
+                    shape = shape,
                     topAlpha = if (isDark) 0.18f else 0.86f,
-                    bottomAlpha = if (isDark) 0.04f else 0.26f
+                    edgeAlpha = if (isDark) 0.10f else 0.26f
                 )
             } else {
                 Modifier
@@ -104,32 +104,61 @@ fun Modifier.styleCard(
 /**
  * 顶部亮线 + 底部弱反光。
  *
- * CSS 的 `inset` 阴影在 Compose 里没有对应能力，用一条竖直渐变的圆角描边模拟：
+ * CSS 的 `inset` 阴影在 Compose 里没有对应能力，用一条竖直渐变的**描边**模拟：
  * 上沿接近纯白、下沿只有 28% 白 —— 视觉上就是「一块有厚度的玻璃」。
- * 描边画在 clip 之内，所以圆角处会被自然裁切，不需要额外处理。
+ *
+ * **描边必须跟着容器的真实轮廓走**（取 `shape.createOutline`）：早先这里固定用
+ * `cardRadius`（22dp）画，而底栏是 60~64dp 高的胶囊（圆角 30~32dp），
+ * 于是直边贴着容器、拐角却按小半径拐弯 —— 表现就是「直边和曲线的高光不均匀」。
+ * 现在四个角各自由真实轮廓减去半个描边宽度，任何形状都不会再错位。
  */
 fun Modifier.glassEdge(
-    radius: Dp,
+    shape: Shape,
     topAlpha: Float = 0.94f,
-    bottomAlpha: Float = 0.28f,
+    edgeAlpha: Float = 0.28f,
     strokeWidth: Dp = 1.dp
 ): Modifier = drawWithContent {
     drawContent()
     val w = strokeWidth.toPx()
-    drawRoundRect(
-        brush = Brush.verticalGradient(
-            colors = listOf(
-                Color.White.copy(alpha = topAlpha),
-                Color.White.copy(alpha = 0f),
-                Color.White.copy(alpha = bottomAlpha)
-            )
-        ),
-        topLeft = Offset(w / 2f, w / 2f),
-        size = Size(size.width - w, size.height - w),
-        cornerRadius = CornerRadius(radius.toPx() - w / 2f),
-        style = Stroke(width = w)
+    if (w <= 0f) return@drawWithContent
+    // 亮度曲线：上沿最亮 → 12% 高度处落到「保底亮度」→ 到底部再压一档。
+    //
+    // 早先是从上沿一路渐变到「中段全透明」，在卡片上不明显（圆角只有 22dp），
+    // 但底栏是 60~64dp 的胶囊，左右两个大圆弧正好穿过中段 —— 那段线直接淡没了，
+    // 看起来就是「直边有高光、拐角没有」。
+    val brush = Brush.verticalGradient(
+        0f to Color.White.copy(alpha = topAlpha),
+        0.12f to Color.White.copy(alpha = edgeAlpha),
+        1f to Color.White.copy(alpha = edgeAlpha * 0.6f)
     )
+    when (val outline = shape.createOutline(size, layoutDirection, this)) {
+        is androidx.compose.ui.graphics.Outline.Rounded -> {
+            val r = outline.roundRect
+            // 内缩半个线宽，让 1dp 的线正好压在容器边缘内侧，不会被裁掉一半
+            val inset = androidx.compose.ui.geometry.RoundRect(
+                left = r.left + w / 2f,
+                top = r.top + w / 2f,
+                right = r.right - w / 2f,
+                bottom = r.bottom - w / 2f,
+                topLeftCornerRadius = r.topLeftCornerRadius.insetBy(w),
+                topRightCornerRadius = r.topRightCornerRadius.insetBy(w),
+                bottomRightCornerRadius = r.bottomRightCornerRadius.insetBy(w),
+                bottomLeftCornerRadius = r.bottomLeftCornerRadius.insetBy(w)
+            )
+            val path = androidx.compose.ui.graphics.Path().apply { addRoundRect(inset) }
+            drawPath(path, brush, style = Stroke(width = w))
+        }
+        is androidx.compose.ui.graphics.Outline.Generic ->
+            drawPath(outline.path, brush, style = Stroke(width = w))
+        else -> Unit
+    }
 }
+
+/** 圆角半径跟着描边内缩，且不允许变成负数（小圆角时退化成直角，而不是抛异常） */
+private fun CornerRadius.insetBy(strokeWidth: Float) = CornerRadius(
+    (x - strokeWidth / 2f).coerceAtLeast(0f),
+    (y - strokeWidth / 2f).coerceAtLeast(0f)
+)
 
 /**
  * 把半透明色合成到页面底色上，得到一个不透明版本。
@@ -202,6 +231,15 @@ fun rememberContentBottomInset(extra: Dp = 0.dp): Dp {
 /** 卡片默认底色。统一走 [cardBodyColor]，不再有第二套取色逻辑。 */
 @Composable
 private fun defaultCardColor(): Color = cardBodyColor()
+
+/**
+ * 卡片默认底色（对外）。
+ *
+ * 账号卡要在「不是默认底色」的情况下（登录后是主色蓝）仍套同一套材质，
+ * 只好把默认值拿出来；直接写死颜色的话，六套风格一换就又对不上了。
+ */
+@Composable
+fun defaultCardSurfaceColor(): Color = defaultCardColor()
 
 /**
  * 玻璃件的「分界线」色。

@@ -98,8 +98,10 @@ object ChaoxingReportCodec {
 
     fun decode(json: String): SyncReport? {
         val root = runCatching { JSONObject(json) }.getOrNull() ?: return null
-        // 版本比我们认识的还新 → 别猜，当没有缓存处理，让它重新同步
-        if (root.optInt("v", VERSION) > VERSION) return null
+        // 校验版本范围与必要字段，防止把空对象 `{}` 或负版本误当有效空报告
+        val version = root.optInt("v", -1)
+        if (version !in 1..VERSION && !root.has("courses") && !root.has("startedAt")) return null
+        if (root.has("v") && version !in 1..VERSION) return null
 
         val courses = ArrayList<CourseSyncResult>()
         val courseArray = root.optJSONArray("courses") ?: JSONArray()
@@ -119,7 +121,7 @@ object ChaoxingReportCodec {
                     // 注意用 isNull 判：JSON 里写成 null 的字段 `has()` 也是 true，
                     // 直接 optLong 会得到 0 —— 表现出来就是「1970 年截止」
                     dueAt = w.optNullableLong("dueAt"),
-                    detailUrl = w.optString("detailUrl", "").takeIf { it.isNotBlank() }
+                    detailUrl = w.optNullableString("detailUrl")
                 )
             }
             courses += CourseSyncResult(
@@ -132,7 +134,7 @@ object ChaoxingReportCodec {
                     retired = c.optBoolean("retired", false)
                 ),
                 works = works,
-                error = c.optString("error", "").takeIf { it.isNotBlank() }
+                error = c.optNullableString("error")
             )
         }
 
@@ -146,7 +148,7 @@ object ChaoxingReportCodec {
                 startAt = e.optNullableLong("startAt"),
                 endAt = e.optNullableLong("endAt"),
                 statusText = e.optString("statusText", ""),
-                url = e.optString("url", "").takeIf { it.isNotBlank() }
+                url = e.optNullableString("url")
             )
         }
 
@@ -162,7 +164,7 @@ object ChaoxingReportCodec {
                 timeText = n.optString("timeText", ""),
                 publishedAt = n.optLong("publishedAt", 0L),
                 unread = n.optBoolean("unread", false),
-                url = n.optString("url", "").takeIf { it.isNotBlank() }
+                url = n.optNullableString("url")
             )
         }
 
@@ -170,17 +172,38 @@ object ChaoxingReportCodec {
             startedAt = root.optLong("startedAt", 0L),
             finishedAt = root.optLong("finishedAt", 0L),
             courses = courses,
-            fatal = root.optString("fatal", "").takeIf { it.isNotBlank() },
-            unreadNotices = if (root.has("unreadNotices") && !root.isNull("unreadNotices")) root.optInt("unreadNotices") else null,
+            fatal = root.optNullableString("fatal"),
+            unreadNotices = root.optNullableInt("unreadNotices"),
             notices = notices,
-            noticeError = root.optString("noticeError", "").takeIf { it.isNotBlank() },
+            noticeError = root.optNullableString("noticeError"),
             noticeIncomplete = root.optBoolean("noticeIncomplete", false),
             exams = exams,
-            examError = root.optString("examError", "").takeIf { it.isNotBlank() }
+            examError = root.optNullableString("examError")
         )
     }
 
-    /** 字段存在但不是 null 才取值；JSON 的 null 不能被当成 0 */
-    private fun JSONObject.optNullableLong(key: String): Long? =
-        if (has(key) && !isNull(key)) optLong(key) else null
+    /** 字段存在且非 JSON null / 非空白时才取值，避免 org.json 把 null 转成字面量 "null" */
+    private fun JSONObject.optNullableString(key: String): String? {
+        if (!has(key) || isNull(key)) return null
+        return optString(key, "").takeIf { it.isNotBlank() }
+    }
+
+    /** 字段存在且为合法数字才取值；JSON 的 null 或非数字串不能被当成 0 */
+    private fun JSONObject.optNullableLong(key: String): Long? {
+        if (!has(key) || isNull(key)) return null
+        return when (val v = opt(key)) {
+            is Number -> v.toLong()
+            is String -> v.trim().toLongOrNull()
+            else -> null
+        }
+    }
+
+    private fun JSONObject.optNullableInt(key: String): Int? {
+        if (!has(key) || isNull(key)) return null
+        return when (val v = opt(key)) {
+            is Number -> v.toInt()
+            is String -> v.trim().toIntOrNull()
+            else -> null
+        }
+    }
 }

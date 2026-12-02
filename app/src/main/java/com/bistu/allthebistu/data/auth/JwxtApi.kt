@@ -134,7 +134,6 @@ class JwxtApi(
     private suspend fun get(url: String): String = withContext(Dispatchers.IO) {
         withRetry("GET $url") {
             logger("GET $url")
-            logger("Cookie 详情:\n${auth.dumpCookies()}")
             client.newCall(requestBuilder(url).get().build()).execute().use { resp ->
                 val body = resp.body?.string() ?: ""
                 logger("GET 响应: HTTP ${resp.code}, 落点=${resp.request.url.host}, 长度 ${body.length}")
@@ -624,6 +623,8 @@ class JwxtApi(
 
         // ③ 每个校区拉课表，合并原始 JSON
         val mergedCourses = mutableListOf<org.json.JSONObject>()
+        val mergedNotArranged = mutableListOf<org.json.JSONObject>()
+        val mergedPractice = mutableListOf<org.json.JSONObject>()
         var subTitles: org.json.JSONArray? = null
         // mergeArrangedList = 教务侧的「合并后排课」。本字段在此之前只定义过、从没读过，
         // 重组 JSON 时还被主动置空。怀疑「同一门课多段安排只显示一段」就丢在这里
@@ -662,9 +663,20 @@ class JwxtApi(
                 mergeArrangedSample = detail.optJSONArray("mergeArrangedList")
             }
 
-            val list = detail.optJSONArray("arrangedList") ?: return
-            (0 until list.length()).forEach { i ->
-                mergedCourses.add(list.getJSONObject(i))
+            detail.optJSONArray("arrangedList")?.let { list ->
+                (0 until list.length()).forEach { i ->
+                    list.optJSONObject(i)?.let { mergedCourses.add(it) }
+                }
+            }
+            detail.optJSONArray("notArrangeList")?.let { list ->
+                (0 until list.length()).forEach { i ->
+                    list.optJSONObject(i)?.let { mergedNotArranged.add(it) }
+                }
+            }
+            detail.optJSONArray("practiceList")?.let { list ->
+                (0 until list.length()).forEach { i ->
+                    list.optJSONObject(i)?.let { mergedPractice.add(it) }
+                }
             }
         }
 
@@ -678,7 +690,10 @@ class JwxtApi(
         if (mergedCourses.isEmpty() && okQueries > 0 && campusCodes.isNotEmpty()) {
             logger("各校区均无课程，改为不带 XQDM 再查一次")
             runCatching { queryCampus("") }
-                .onFailure { logger("不带 XQDM 查询失败: ${it.message}") }
+                .onFailure {
+                    if (it is CancellationException) throw it
+                    logger("不带 XQDM 查询失败: ${it.message}")
+                }
         }
 
         logger("总共拉取 ${mergedCourses.size} 条原始课程")
@@ -706,6 +721,12 @@ class JwxtApi(
                 put("getMyScheduleDetail", org.json.JSONObject().apply {
                     put("subTitles", subTitles ?: org.json.JSONArray())
                     put("arrangedList", org.json.JSONArray(mergedCourses))
+                    if (mergedNotArranged.isNotEmpty()) {
+                        put("notArrangeList", org.json.JSONArray(mergedNotArranged))
+                    }
+                    if (mergedPractice.isNotEmpty()) {
+                        put("practiceList", org.json.JSONArray(mergedPractice))
+                    }
                     // 原样带出去（以前是空的）：落盘后能直接对比它和 arrangedList
                     // 差在哪，不用再猜「多段安排被谁吃了」
                     put("mergeArrangedList", mergeArrangedSample ?: org.json.JSONArray())

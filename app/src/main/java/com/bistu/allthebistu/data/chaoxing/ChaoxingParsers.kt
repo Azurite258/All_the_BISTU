@@ -191,20 +191,21 @@ object ChaoxingParsers {
 
     /** 通知时间：毫秒时间戳 / 秒时间戳 / `yyyy-MM-dd HH:mm[:ss]` / `yyyy/MM/dd` */
     private fun parseNoticeTime(raw: String): Long {
-        if (raw.isBlank()) return 0L
-        val digits = raw.filter { it.isDigit() }
-        if (digits.length in 10..13 && digits == raw) {
-            val n = digits.toLongOrNull() ?: return 0L
-            // 10 位是秒，13 位是毫秒
-            return if (digits.length == 10) n * 1000L else n
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return 0L
+        if (trimmed.all { it.isDigit() } && (trimmed.length == 10 || trimmed.length == 13)) {
+            val n = trimmed.toLongOrNull() ?: return 0L
+            return if (trimmed.length == 10) n * 1000L else n
         }
-        val normalized = raw.trim().replace('/', '-').replace('T', ' ')
+        val normalized = trimmed.replace('/', '-').replace('T', ' ').substringBefore('.')
         val dateTime = runCatching {
-            when (normalized.length) {
-                10 -> LocalDateTime.parse("${normalized} 00:00", java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
-                16 -> LocalDateTime.parse(normalized, java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
-                19 -> LocalDateTime.parse(normalized, java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
-                else -> null
+            when {
+                normalized.contains(' ') && normalized.count { it == ':' } >= 2 ->
+                    LocalDateTime.parse(normalized, java.time.format.DateTimeFormatter.ofPattern("yyyy-M-d H:mm:ss"))
+                normalized.contains(' ') ->
+                    LocalDateTime.parse(normalized, java.time.format.DateTimeFormatter.ofPattern("yyyy-M-d H:mm"))
+                else ->
+                    LocalDateTime.parse("$normalized 00:00", java.time.format.DateTimeFormatter.ofPattern("yyyy-M-d H:mm"))
             }
         }.getOrNull()
         return dateTime?.atZone(ZoneId.systemDefault())?.toInstant()?.toEpochMilli() ?: 0L
@@ -373,19 +374,26 @@ object ChaoxingParsers {
         if (remainText.isBlank() || !remainText.contains("剩余")) return null
         var ms = 0L
         var matched = false
+        fun addUnit(raw: String, factor: Long): Boolean {
+            val v = raw.toLongOrNull() ?: return false
+            val part = runCatching { Math.multiplyExact(v, factor) }.getOrNull() ?: return false
+            ms = runCatching { Math.addExact(ms, part) }.getOrNull() ?: return false
+            matched = true
+            return true
+        }
         Regex("""(\d+)\s*天""").find(remainText)?.let {
-            ms += it.groupValues[1].toLong() * 86_400_000L; matched = true
+            if (!addUnit(it.groupValues[1], 86_400_000L)) return null
         }
         Regex("""(\d+)\s*小时""").find(remainText)?.let {
-            ms += it.groupValues[1].toLong() * 3_600_000L; matched = true
+            if (!addUnit(it.groupValues[1], 3_600_000L)) return null
         }
         Regex("""(\d+)\s*分钟""").find(remainText)?.let {
-            ms += it.groupValues[1].toLong() * 60_000L; matched = true
+            if (!addUnit(it.groupValues[1], 60_000L)) return null
         }
         Regex("""(\d+)\s*秒""").find(remainText)?.let {
-            ms += it.groupValues[1].toLong() * 1_000L; matched = true
+            if (!addUnit(it.groupValues[1], 1_000L)) return null
         }
-        return if (matched && ms > 0) now + ms else null
+        return if (matched && ms > 0) runCatching { Math.addExact(now, ms) }.getOrNull() else null
     }
 }
 

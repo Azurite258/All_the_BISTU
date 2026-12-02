@@ -209,12 +209,19 @@ object ReminderNotifier {
         ensureChannel(context)
 
         val dueText = SimpleDateFormat("M月d日 HH:mm", Locale.CHINA).format(Date(dueAt))
-        val hoursLeft = ((dueAt - System.currentTimeMillis()) / 3_600_000L).coerceAtLeast(0L)
+        val remainMs = (dueAt - System.currentTimeMillis()).coerceAtLeast(0L)
+        val remainTitle = if (remainMs < 3_600_000L) {
+            val mins = ((remainMs + 30_000L) / 60_000L).coerceAtLeast(1L)
+            "作业还有 $mins 分钟截止"
+        } else {
+            val hours = ((remainMs + 1_800_000L) / 3_600_000L).coerceAtLeast(1L)
+            "作业还有 $hours 小时截止"
+        }
         val course = courseName.ifBlank { "学习通" }
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID_WORK)
             .setSmallIcon(R.drawable.ic_notification_course)
-            .setContentTitle("作业还有 $hoursLeft 小时截止")
+            .setContentTitle(remainTitle)
             .setContentText("$course · ${title.ifBlank { "有一份作业没交" }}")
             .setSubText("$dueText 截止")
             .setStyle(

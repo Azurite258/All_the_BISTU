@@ -128,13 +128,21 @@ class UserDataCleaner(private val context: Context) {
 
         // 壁纸：图上可能就是本人照片，或宿舍/工位这种能定位到人的画面，
         // 跟头像一样当个人信息清掉；主题/字体/底栏这些纯偏好不动。
-        runCatching { WallpaperStore.clear(context) }
+        runCatching {
+            WallpaperStore.clear(context)
+            com.bistu.allthebistu.ui.theme.AppWallpaper.refresh(context)
+        }
             .onSuccess { done += "壁纸" }
             .onFailure { AppLog.w(TAG, "清除壁纸失败: ${it.message}") }
 
-        runCatching { SettingsStore(context).clearNickname() }
-            .onSuccess { done += "昵称" }
-            .onFailure { AppLog.w(TAG, "清除昵称失败: ${it.message}") }
+        runCatching {
+            val settingsStore = SettingsStore(context)
+            settingsStore.clearNickname()
+            settingsStore.clearAiKey()
+            settingsStore.setAiStudyNote("")
+        }
+            .onSuccess { done += "昵称与 AI 设置" }
+            .onFailure { AppLog.w(TAG, "清除昵称与 AI 设置失败: ${it.message}") }
 
         // ②''' 课程提醒。
         // 课表本身就是个人数据（什么时候在哪上课 = 行踪），所以退出登录时
@@ -158,6 +166,10 @@ class UserDataCleaner(private val context: Context) {
         if (extra.failed.isNotEmpty()) {
             AppLog.w(TAG, "部分模块清除失败: ${extra.failed}")
         }
+
+        // 清掉包含旧账号课表/学业信息的滚动日志与附加转储
+        runCatching { AppLog.clear() }
+            .onSuccess { done += "诊断日志" }
 
         AppLog.d(TAG, "退出登录已清除: ${done.joinToString("、")}")
         done.distinct()

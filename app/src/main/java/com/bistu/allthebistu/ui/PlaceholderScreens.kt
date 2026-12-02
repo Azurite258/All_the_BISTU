@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.Image
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -97,6 +98,7 @@ fun LifeScreen(modifier: Modifier = Modifier) {
     var loading by remember { mutableStateOf(false) }
     var showRaw by remember { mutableStateOf(false) }
     var showDetail by remember { mutableStateOf(false) }
+    var loadJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     /** 电费说明弹窗：第一次进生活页弹一次 */
     var showElectricNotice by remember { mutableStateOf(false) }
 
@@ -111,8 +113,12 @@ fun LifeScreen(modifier: Modifier = Modifier) {
         val auth = AuthHolder.auth ?: return
         if (loading) return
         loading = true
-        scope.launch {
-            overview = PortalCardApi.fetch(auth)
+        loadJob?.cancel()
+        loadJob = scope.launch {
+            val result = PortalCardApi.fetch(auth)
+            if (AuthHolder.isLoggedIn && AuthHolder.auth === auth) {
+                overview = result
+            }
             loading = false
         }
     }
@@ -121,8 +127,11 @@ fun LifeScreen(modifier: Modifier = Modifier) {
         if (AuthHolder.isLoggedIn) {
             if (overview == null) load()
         } else {
+            loadJob?.cancel()
+            loading = false
             overview = null
             showDetail = false
+            showRaw = false
         }
     }
 
@@ -241,7 +250,7 @@ fun LifeScreen(modifier: Modifier = Modifier) {
         EmptyRoomCard()
 
         // ── 查看原始数据：固定在整页最底部，不插在卡片中间 ──
-        if (overview != null) {
+        if (AuthHolder.isLoggedIn && overview != null) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.Center
@@ -521,6 +530,7 @@ private fun CardDetailScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    BackHandler(onBack = onBack)
     Column(
         modifier = modifier
             .fillMaxSize()

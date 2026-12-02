@@ -116,6 +116,38 @@ object ExamArrangementParser {
      *
      * 合法的「这学期没考试」是 `datas.<模型>.rows: []` —— rows 在、数组为空，算成功。
      */
+    sealed class ParseOutcome {
+        data object MissingRows : ParseOutcome()
+        data class AllRowsInvalid(val rawRowCount: Int) : ParseOutcome()
+        data object ValidEmpty : ParseOutcome()
+        data class Success(val items: List<ExamArrangement>) : ParseOutcome()
+    }
+
+    /** 区分「缺 rows」「全行脏数据」「合法空数组」与「正常结果」 */
+    fun parseDetailed(rawJson: String): ParseOutcome {
+        val root = JSONObject(rawJson)
+        val code = root.optString("code", "")
+        if (code.isNotEmpty() && code != "0") {
+            val msg = root.optString("message", "").ifBlank { root.optString("msg", "") }
+            throw IllegalStateException("教务返回错误 code=$code${if (msg.isNotBlank()) " ($msg)" else ""}")
+        }
+        val rows = findRows(root) ?: return ParseOutcome.MissingRows
+        if (rows.length() == 0) return ParseOutcome.ValidEmpty
+        val out = ArrayList<ExamArrangement>(rows.length())
+        for (i in 0 until rows.length()) {
+            val row = rows.optJSONObject(i) ?: continue
+            parseRow(row)?.let { out += it }
+        }
+        if (out.isEmpty()) return ParseOutcome.AllRowsInvalid(rows.length())
+        val missingTime = out.count { !it.hasTime }
+        if (missingTime > 0) {
+            AppLog.w(TAG, "$missingTime/${out.size} 条考试没解析出时间 —— 多半是日期格式没覆盖到")
+        }
+        return ParseOutcome.Success(
+            out.sortedWith(compareBy(nullsLast()) { if (it.hasTime) it.startAt else null })
+        )
+    }
+
     fun hasRows(rawJson: String): Boolean {
         val root = runCatching { JSONObject(rawJson) }.getOrNull() ?: return false
         val code = root.optString("code", "")
@@ -155,7 +187,7 @@ object ExamArrangementParser {
         // 有的接口把日期和时间揉在一起（"2026-01-05 09:00~11:00"），有的分两列
         val combined = "$dateText $timeRange"
         val date = extractDate(dateText) ?: extractDate(timeRange)
-        val clocks = extractClocks(timeRange.ifBlank { dateText })
+        val clocks = extractClocks(timeRange).ifEmpty { extractClocks(dateText) }
 
         var startAt = 0L
         var endAt = 0L
@@ -166,8 +198,8 @@ object ExamArrangementParser {
                 val endClock = if (clocks.size >= 2) clocks[1] else extractClocks(endTimeText).firstOrNull()
                 if (endClock != null) {
                     endAt = toEpoch(endDate, endClock.first, endClock.second)
-                    // 跨零点的场次（极少，但夜考存在）：结束早于开始就顺延一天
-                    if (endAt <= startAt) endAt += 86_400_000L
+                    // 跨零点的场次（极少，但夜考存在）：结束早于开始就顺延一天（按日历日，避免夏令时偏差）
+                    if (endAt <= startAt) endAt = toEpoch(endDate.plusDays(1), endClock.first, endClock.second)
                 }
             }
         }
@@ -314,21 +346,27 @@ class ExamArrangementStore(private val context: Context) {
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     }
 
-    fun save(snapshot: ExamSnapshot) {
+    fun save(snapshot: ExamSnapshot) = synchronized(ioLock) {
+        var tmp: File? = null
         runCatching {
             val text = json.encodeToString(ExamSnapshot.serializer(), snapshot)
-            val tmp = File(file.parentFile, "$FILE_NAME.tmp")
-            tmp.writeText(text)
-            if (!tmp.renameTo(file)) {
+            tmp = File.createTempFile("exam_arr_", ".tmp", file.parentFile)
+            java.io.FileOutputStream(tmp!!).use { fos ->
+                fos.write(text.toByteArray(Charsets.UTF_8))
+                fos.flush()
+                runCatching { fos.fd.sync() }
+            }
+            if (!tmp!!.renameTo(file)) {
                 file.writeText(text)
-                tmp.delete()
             }
         }.onFailure { AppLog.w(TAG, "保存考试安排失败: ${it.message}") }
+        tmp?.let { if (it.exists()) runCatching { it.delete() } }
+        Unit
     }
 
-    fun load(): ExamSnapshot? {
+    fun load(): ExamSnapshot? = synchronized(ioLock) {
         if (!file.exists()) return null
-        return runCatching {
+        runCatching {
             json.decodeFromString(ExamSnapshot.serializer(), file.readText())
         }.getOrElse {
             AppLog.w(TAG, "读取考试安排失败: ${it.message}")
@@ -336,8 +374,9 @@ class ExamArrangementStore(private val context: Context) {
         }
     }
 
-    fun clear() {
+    fun clear() = synchronized(ioLock) {
         runCatching { if (file.exists()) file.delete() }
+        Unit
     }
 
     /**
@@ -358,6 +397,7 @@ class ExamArrangementStore(private val context: Context) {
         const val FILE_NAME = "exam_arrangements.json"
         const val PREFS_NAME = "exam_api"
         const val KEY_ROUTE = "last_good_call"
+        val ioLock = Any()
     }
 }
 
@@ -368,9 +408,11 @@ object ExamDump {
     private const val DIR = "ExamDumps"
 
     /** 上一次写的内容指纹。同一份报文反复失败（比如自动刷新每 6 小时一次）不该重复落盘 */
+    private val dumpLock = Any()
+    @Volatile
     private var lastDigest: String? = null
 
-    fun save(context: Context, tag: String, body: String) {
+    fun save(context: Context, tag: String, body: String): Unit = synchronized(dumpLock) {
         val digest = "$tag:${body.length}:${body.hashCode()}"
         if (digest == lastDigest) return
         lastDigest = digest
@@ -383,5 +425,6 @@ object ExamDump {
                 ?.forEach { it.delete() }
             AppLog.w("ExamDump", "原始报文已存: $DIR/$name (${body.length} 字节)")
         }.onFailure { AppLog.w("ExamDump", "存原始报文失败: ${it.message}") }
+        Unit
     }
 }

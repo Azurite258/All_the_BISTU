@@ -554,9 +554,9 @@ private fun HyperIconButton(
             .then(
                 if (uiStyle == UiStyle.IOS) {
                     Modifier.glassEdge(
-                        m.iconButtonSize / 2,
+                        shape = CircleShape,
                         topAlpha = if (isDark) 0.18f else 0.55f,
-                        bottomAlpha = 0f
+                        edgeAlpha = if (isDark) 0.10f else 0.26f
                     )
                 } else {
                     Modifier

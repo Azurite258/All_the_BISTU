@@ -98,6 +98,7 @@ class BistuAuth(private val logger: (String) -> Unit = { AppLog.d(TAG, it) }) {
      * 不能只靠 cookieStore：sso / uc / jwxt 三个域会下发同名 Cookie，
      * CookieJar 去重时可能把 COOKIE_INFO 顶掉，导致读出来是空。
      */
+    @Volatile
     private var cachedFlowKey: String = ""
 
     /**
@@ -162,8 +163,9 @@ class BistuAuth(private val logger: (String) -> Unit = { AppLog.d(TAG, it) }) {
         .build()
 
     /** 取指定名称的 Cookie */
-    fun getCookie(name: String): String? =
+    fun getCookie(name: String): String? = synchronized(cookieStore) {
         cookieStore.firstOrNull { it.name == name }?.value
+    }
 
     /**
      * 取 SSO 域下的 Cookie。
@@ -172,9 +174,10 @@ class BistuAuth(private val logger: (String) -> Unit = { AppLog.d(TAG, it) }) {
      * CookieJar 里可能同时存在 uc / jwxt 域的同名条目，
      * [getCookie] 按插入顺序取第一个，很容易取到别的域上的旧值。
      */
-    fun getSsoCookie(name: String): String? =
+    fun getSsoCookie(name: String): String? = synchronized(cookieStore) {
         cookieStore.lastOrNull { it.name == name && it.domain.endsWith("sso.bistu.edu.cn") }?.value
-            ?: getCookie(name)
+            ?: cookieStore.firstOrNull { it.name == name }?.value
+    }
 
     /**
      * 从 COOKIE_INFO cookie 解析 flowKey。
@@ -245,7 +248,7 @@ class BistuAuth(private val logger: (String) -> Unit = { AppLog.d(TAG, it) }) {
             // 重建会话前先扔掉旧的 COOKIE_INFO：
             // 它属于上一个会话，带着它去 GET /login 只会让新会话被旧会话污染，
             // 拿回来的 flowKey 依旧对不上 → 还是 180040
-            cookieStore.removeAll { it.name == "COOKIE_INFO" }
+            synchronized(cookieStore) { cookieStore.removeAll { it.name == "COOKIE_INFO" } }
             cachedFlowKey = ""
             val encodedService = java.net.URLEncoder.encode(UC_SERVICE, "UTF-8")
             val initUrl = "$SSO_BASE/login?service=$encodedService"
@@ -286,29 +289,30 @@ class BistuAuth(private val logger: (String) -> Unit = { AppLog.d(TAG, it) }) {
 
     /** 取所有 Cookie（拼成请求头格式） */
     fun getAllCookiesHeader(url: String = "https://jwxt.bistu.edu.cn"): String {
+        val snapshot = synchronized(cookieStore) { cookieStore.toList() }
         // 先尝试用 matches 精确匹配
         val httpUrl = url.toHttpUrlOrNull()
         val matched = if (httpUrl != null) {
-            cookieStore.filter { it.matches(httpUrl) }
+            snapshot.filter { it.matches(httpUrl) }
         } else emptyList()
 
         // 如果匹配到的太少，退化为「全部发送」
         // 原因：CAS 跳转后 Cookie 可能挂在 sso 域名下，但 jwxt 接口也需要
-        val useList = if (matched.size >= 3) matched else cookieStore
+        val useList = if (matched.size >= 3) matched else snapshot
 
         val header = useList.joinToString("; ") { "${it.name}=${it.value}" }
         logger(
-            "getAllCookiesHeader: 全部=${cookieStore.size}, 匹配=${matched.size}, " +
+            "getAllCookiesHeader: 全部=${snapshot.size}, 匹配=${matched.size}, " +
                     "使用=${useList.size}, 长度=${header.length}"
         )
-        logger("Cookie 名称: ${cookieStore.joinToString(", ") { it.name }}")
+        logger("Cookie 名称: ${snapshot.joinToString(", ") { it.name }}")
         return header
     }
 
-    /** 获取所有 Cookie 的详细信息（调试用） */
-    fun dumpCookies(): String {
-        return cookieStore.joinToString("\n") { c ->
-            "  ${c.name} = ${c.value.take(40)} (domain=${c.domain}, path=${c.path})"
+    /** 获取所有 Cookie 的脱敏摘要（仅名称/长度/作用域，不输出明文值） */
+    fun dumpCookies(): String = synchronized(cookieStore) {
+        cookieStore.joinToString("\n") { c ->
+            "  ${c.name} (len=${c.value.length}, domain=${c.domain}, path=${c.path}, persistent=${c.persistent})"
         }
     }
 
@@ -476,6 +480,7 @@ class BistuAuth(private val logger: (String) -> Unit = { AppLog.d(TAG, it) }) {
 
         // C1C3C2 格式：04 || X || Y || C3 || C2
         val out = ByteArray(1 + 32 + 32 + c3Len + c2Len)
+        if (xBytes.size > 32 || yBytes.size > 32) throw AuthException("DER 坐标长度越界")
         out[0] = 0x04
         System.arraycopy(xBytes, 0, out, 1 + (32 - xBytes.size), xBytes.size)
         System.arraycopy(yBytes, 0, out, 33 + (32 - yBytes.size), yBytes.size)
@@ -806,7 +811,7 @@ class BistuAuth(private val logger: (String) -> Unit = { AppLog.d(TAG, it) }) {
     }
 
     /** 当前持有的 Cookie 数量（调试用） */
-    fun cookieCount(): Int = cookieStore.size
+    fun cookieCount(): Int = synchronized(cookieStore) { cookieStore.size }
 
     /**
      * 用快照还原 Cookie。

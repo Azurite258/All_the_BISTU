@@ -27,13 +27,20 @@ class ReminderRefreshWorker(
 ) : CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result {
-        return try {
-            CourseReminderScheduler.reschedule(applicationContext)
-            Result.success()
-        } catch (t: Throwable) {
-            AppLog.w(TAG, "兜底重排失败: ${t.javaClass.simpleName}: ${t.message}")
-            Result.retry()
+        var anyFailed = false
+        runCatching { CourseReminderScheduler.reschedule(applicationContext) }.onFailure {
+            anyFailed = true
+            AppLog.w(TAG, "课程兜底重排失败: ${it.javaClass.simpleName}: ${it.message}")
         }
+        runCatching { EventReminderScheduler.reschedule(applicationContext) }.onFailure {
+            anyFailed = true
+            AppLog.w(TAG, "日程兜底重排失败: ${it.javaClass.simpleName}: ${it.message}")
+        }
+        runCatching { WorkReminderScheduler.reschedule(applicationContext) }.onFailure {
+            anyFailed = true
+            AppLog.w(TAG, "作业兜底重排失败: ${it.javaClass.simpleName}: ${it.message}")
+        }
+        return if (anyFailed) Result.retry() else Result.success()
     }
 
     private companion object {

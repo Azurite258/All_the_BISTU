@@ -73,7 +73,7 @@ class CookieTestActivity : ComponentActivity() {
                         // 从 WebView CookieManager 读取
                         cookie = android.webkit.CookieManager.getInstance()
                             .getCookie(BASE) ?: ""
-                        AppLog.d(TAG, "读取 Cookie: ${cookie.take(100)}")
+                        AppLog.d(TAG, "读取 Cookie，长度=${cookie.length}")
                     }) {
                         Text("读取 Cookie")
                     }

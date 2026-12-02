@@ -1,13 +1,19 @@
-<?xml version="1.0" encoding="utf-8"?><!--
-   Sample backup rules file; uncomment and customize as necessary.
-   See https://developer.android.com/guide/topics/data/autobackup
-   for details.
-   Note: This file is ignored for devices older than API 31
-   See https://developer.android.com/about/versions/12/backup-restore
--->
+<?xml version="1.0" encoding="utf-8"?>
 <full-backup-content>
-    <!--
-   <include domain="sharedpref" path="."/>
-   <exclude domain="sharedpref" path="device.xml"/>
--->
+    <!-- 排除会话凭据、AI 密钥、数据库、个人数据与诊断日志，防止随系统备份外泄 -->
+    <exclude domain="sharedpref" path="auth_session.xml" />
+    <exclude domain="sharedpref" path="chaoxing_session.xml" />
+    <exclude domain="sharedpref" path="test_account_session.xml" />
+    <exclude domain="file" path="datastore/" />
+    <exclude domain="database" path="." />
+    <exclude domain="file" path="logs/" />
+    <exclude domain="file" path="ExamDumps/" />
+    <exclude domain="file" path="ChaoxingDumps/" />
+    <exclude domain="file" path="user_events.json" />
+    <exclude domain="file" path="chaoxing_report.json" />
+    <exclude domain="file" path="exam_arrangements.json" />
+    <exclude domain="file" path="study_report.json" />
+    <exclude domain="file" path="course_patches.json" />
+    <exclude domain="file" path="avatar.jpg" />
+    <exclude domain="file" path="wallpaper.jpg" />
 </full-backup-content>
