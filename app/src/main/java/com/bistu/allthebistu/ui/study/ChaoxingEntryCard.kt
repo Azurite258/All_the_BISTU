@@ -51,8 +51,60 @@ fun ChaoxingEntryCard(
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
-    val pending = remember(report, loggedIn) {
-        if (loggedIn) report?.pendingWorks.orEmpty() else emptyList()
+    val pending = remember(report) { report?.pendingWorks.orEmpty() }
+
+    // ── 未登录：整张卡只有一行，点哪儿都是去登录 ──
+    //
+    // 以前是「标题行 + 副标题 + 查看全部」三层叠在一张卡里：未登录时那个入口点进去一片空白，
+    // 副标题还可能挂着上一次同步残留的进度（"正在同步 4/24…"），看着像坏了。
+    // 现在只有一行；「考试」是教务的数据，跟超星登不登录无关，单独留了个右手边的小入口。
+    if (!loggedIn) {
+        Row(
+            modifier = modifier
+                .fillMaxWidth()
+                .styleCard()
+                .clickable(onClick = onClick)
+                .padding(horizontal = 16.dp, vertical = 15.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "超星学习通",
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.onSurface
+            )
+            Spacer(Modifier.width(7.dp))
+            Text(
+                text = "测试中",
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Medium,
+                color = colors.onPrimary,
+                modifier = Modifier
+                    .background(colors.primary.copy(alpha = 0.62f), RoundedCornerShape(4.dp))
+                    .padding(horizontal = 5.dp, vertical = 1.dp)
+            )
+            Spacer(Modifier.weight(1f))
+            // 教务考试的唯一入口，别因为超星没登录就把这条路掐了
+            Text(
+                text = "考试",
+                fontSize = 12.sp,
+                color = colors.onSurfaceVariant,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onOpenWorks)
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            )
+            Spacer(Modifier.width(2.dp))
+            Text(
+                text = "点一下登录",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = colors.primary
+            )
+            Spacer(Modifier.width(2.dp))
+            Text(text = "›", fontSize = 16.sp, color = colors.primary)
+        }
+        return
     }
 
     Column(
@@ -94,13 +146,13 @@ fun ChaoxingEntryCard(
         }
         Spacer(Modifier.height(3.dp))
         Text(
-            text = subtitle(loggedIn, syncing, progress, report, pending.size),
+            text = subtitle(syncing, progress, report, pending.size),
             fontSize = 12.sp,
             color = if (report?.fatal != null && !syncing) colors.error else colors.onSurfaceVariant
         )
 
         // 待交作业直接列在这张卡上，最多 3 条（再多就不该塞在卡片里了）
-        if (loggedIn && !syncing && pending.isNotEmpty()) {
+        if (!syncing && pending.isNotEmpty()) {
             Spacer(Modifier.height(9.dp))
             pending.take(3).forEach { work ->
                 Row(
@@ -168,14 +220,12 @@ fun ChaoxingEntryCard(
 }
 
 private fun subtitle(
-    loggedIn: Boolean,
     syncing: Boolean,
     progress: String,
     report: SyncReport?,
     pendingCount: Int,
 ): String = when {
     syncing -> progress.ifBlank { "正在同步作业…" }
-    !loggedIn -> "点一下登录学习通，之后自动拉作业"
     report == null -> "已登录 · 点一下同步作业"
     report.fatal != null -> "同步没成功：${report.fatal}（点一下重新登录）"
     pendingCount > 0 -> "待交 $pendingCount 条 · 共 ${report.workCount} 条作业"

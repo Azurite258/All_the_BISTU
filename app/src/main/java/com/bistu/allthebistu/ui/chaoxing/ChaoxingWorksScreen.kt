@@ -922,10 +922,17 @@ private fun FilterText(text: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun HintCard(title: String, body: String, onClick: (() -> Unit)? = null) {
+private fun HintCard(title: String, body: String, onClick: (() -> Unit)? = null) =
+    EmptyState(title = title, body = body, action = null, onClick = onClick)
+
+@Composable
+private fun EmptyState(title: String, body: String, action: Pair<String, () -> Unit>?, onClick: (() -> Unit)? = null) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            // 外留白必须和其它卡片一致：早先这里少了一层 pagePadding，
+            // 于是「通知」页签的空态卡贴着屏幕边，和「作业」页签那张宽度不同（用户一眼就看出大小不一）
+            .padding(LocalUiMetrics.current.pagePadding)
             .styleCard()
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(16.dp)
@@ -943,44 +950,6 @@ private fun HintCard(title: String, body: String, onClick: (() -> Unit)? = null)
             lineHeight = 17.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-    }
-}
-
-@Composable
-private fun EmptyState(title: String, body: String, action: Pair<String, () -> Unit>?) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(LocalUiMetrics.current.pagePadding)
-            .styleCard()
-            .padding(16.dp)
-    ) {
-        Text(
-            text = title,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = body,
-            fontSize = 12.sp,
-            lineHeight = 17.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        if (action != null) {
-            Spacer(Modifier.height(12.dp))
-            Text(
-                text = action.first,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable(onClick = action.second)
-                    .padding(vertical = 4.dp)
-            )
-        }
     }
 }
 

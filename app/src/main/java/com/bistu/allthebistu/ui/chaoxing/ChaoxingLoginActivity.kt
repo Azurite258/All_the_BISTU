@@ -123,29 +123,6 @@ class ChaoxingLoginActivity : ComponentActivity() {
          * 输入框/按钮/图片跳过（那些白是控件本身的样子，掏了就废了）。
          * 只动背景，不增删节点、不拦截事件，最坏情况也只是"没变化"。
          */
-        private const val STRIP_WHITE_JS = """
-            (function () {
-              try {
-                document.documentElement.style.setProperty('background', 'transparent', 'important');
-                if (!document.body) return;
-                document.body.style.setProperty('background-color', 'transparent', 'important');
-                var all = document.body.querySelectorAll('*');
-                for (var i = 0; i < all.length; i++) {
-                  var el = all[i];
-                  var tag = el.tagName.toLowerCase();
-                  if (tag === 'input' || tag === 'button' || tag === 'img' ||
-                      tag === 'textarea' || tag === 'canvas' || tag === 'svg') continue;
-                  var bg = window.getComputedStyle(el).backgroundColor;
-                  if (bg === 'rgb(255, 255, 255)' || bg === 'rgb(250, 250, 250)') {
-                    el.style.setProperty('background-color', 'transparent', 'important');
-                    el.style.setProperty('background-image', 'none', 'important');
-                    el.style.setProperty('box-shadow', 'none', 'important');
-                  }
-                }
-              } catch (e) { /* 页面结构变了就算了，登录本身不受影响 */ }
-            })();
-        """
-
         fun start(context: Context) {
             context.startActivity(Intent(context, ChaoxingLoginActivity::class.java))
         }
@@ -247,9 +224,6 @@ class ChaoxingLoginActivity : ComponentActivity() {
                 factory = { ctx ->
                     createWebView(
                         ctx,
-                        // 深色模式下不拆白底：网页里的字是深色的，落在深色渐变上会看不清。
-                        // 浅色下拆掉白底 = 表单浮在渐变上；深色下保留白底 = 一张白卡，都可读。
-                        stripWhite = !darkBackground,
                         onLoading = { loading = it },
                         onLoginDone = { collectAndExit() }
                     )
@@ -261,7 +235,6 @@ class ChaoxingLoginActivity : ComponentActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     private fun createWebView(
         ctx: Context,
-        stripWhite: Boolean,
         onLoading: (Boolean) -> Unit,
         onLoginDone: () -> Boolean
     ): WebView {
@@ -280,7 +253,12 @@ class ChaoxingLoginActivity : ComponentActivity() {
             settings.allowFileAccess = false
             settings.allowContentAccess = false
             // UA 保持系统默认：手机上的 WebView 本来就是移动 UA，和抓 Cookie 的环境一致
-            setBackgroundColor(AndroidColor.TRANSPARENT)
+            //
+            // 背景必须**不透明**。以前这里是 TRANSPARENT + 注入脚本把页面里所有白色元素改成透明，
+            // 想让表单「浮在 App 渐变上」，结果超星自己的半透明层（安全验证遮罩、协议弹层）
+            // 失去了白色底衬，字与按钮互相透出来，登录页看起来像坏掉了。
+            // 登录页是第三方页面，不值得我们为了观感去改它的 CSS。
+            setBackgroundColor(AndroidColor.WHITE)
             isVerticalScrollBarEnabled = false
             webViewClient = object : WebViewClient() {
                 override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
@@ -290,9 +268,6 @@ class ChaoxingLoginActivity : ComponentActivity() {
 
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
-                    // 把超星那层白底拆掉，让表单直接落在 App 的渐变上。
-                    // 只改背景色/背景图，不动任何 DOM 结构与事件，登录流程不受影响。
-                    if (stripWhite) view?.evaluateJavascript(STRIP_WHITE_JS, null)
                     onLoading(false)
 
                     // 登录成功就自动收 Cookie 并关页。判两次：
