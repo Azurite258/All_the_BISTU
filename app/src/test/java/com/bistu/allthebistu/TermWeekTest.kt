@@ -146,6 +146,40 @@ class TermWeekTest {
         assertEquals("2026-09-07", DateUtils.weekDates("2026-09-01", 1).last())
     }
 
+    // 教务 getTermWeeks.do 返回的是「2026-09-07 00:00:00」这种带时间的串。
+    // 换 java.time 后严格解析整串失败 → 每周都被跳过 → 兜底取最后一周 → 课表全空。
+    // 这条用真实格式钉住，别再犯。
+
+    @Test
+    fun `term weeks with datetime suffix resolve the right week`() {
+        val weeks = listOf(
+            TermWeek(1, "2026-09-07 00:00:00", "2026-09-13 23:59:59"),
+            TermWeek(2, "2026-09-14 00:00:00", "2026-09-20 23:59:59"),
+            TermWeek(19, "2027-01-11 00:00:00", "2027-01-17 23:59:59")
+        )
+        assertEquals(2, DateUtils.currentWeekOfTermWeeks(weeks, "2026-09-15"))
+        assertEquals(19, DateUtils.currentWeekOfTermWeeks(weeks, "2027-01-12"))
+        // 学期内正常的一天必须命中，不能落到"最后一周"
+        assertEquals(2, DateUtils.currentWeekOfTermWeeks(weeks, "2026-09-18"))
+        // 带 T 的 ISO datetime 同样要认
+        val iso = listOf(TermWeek(1, "2026-09-07T00:00:00", "2026-09-13T23:59:59"))
+        assertEquals(1, DateUtils.currentWeekOfTermWeeks(iso, "2026-09-09"))
+    }
+
+    @Test
+    fun `unparseable term weeks fall back instead of pretending last week`() {
+        val junk = listOf(TermWeek(1, "约第1周", ""), TermWeek(19, "", ""))
+        assertNull(DateUtils.currentWeekOfTermWeeks(junk, "2026-12-03"))
+    }
+
+    @Test
+    fun `weekDates accepts datetime suffix`() {
+        assertEquals(
+            DateUtils.weekDates("2026-09-07", 1),
+            DateUtils.weekDates("2026-09-07 00:00:00", 1)
+        )
+    }
+
     @Test
     fun `weekDates rejects garbage instead of throwing`() {
         assertTrue(DateUtils.weekDates("", 1).isEmpty())

@@ -17,8 +17,19 @@ object DateUtils {
     /** 教务历史数据里出现过不补零的「2026-9-1」和斜杠写法，ISO 严格解析会直接失败 */
     private val lenientFormat: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-M-d", java.util.Locale.CHINA)
 
+    /**
+     * 解析教务给的日期串。
+     *
+     * 必须容忍**带时间**的写法：「2026-09-07 00:00:00」/「2026-09-07T00:00:00」。
+     * `getTermWeeks.do` 返回的就是这种串，而 `LocalDate.parse` 是严格解析、尾部多一个字符就整串失败。
+     * 曾经的 `SimpleDateFormat.parse` 停在空格处，反而"能用"—— 换 `java.time` 时把这条容忍度弄丢了，
+     * 表现为教学周全部解析失败、兜底取到最后一周，整张课表变成 0 节课。
+     */
     private fun parseLocalDate(isoDate: String): LocalDate? {
-        val text = isoDate.trim().replace('/', '-')
+        val raw = isoDate.trim().replace('/', '-')
+        if (raw.isEmpty()) return null
+        // 只取日期部分：空格或 T 之前
+        val text = raw.takeWhile { it != ' ' && it != 'T' && it != '\t' }
         if (text.isEmpty()) return null
         return runCatching { LocalDate.parse(text, isoFormat) }
             .recoverCatching { LocalDate.parse(text, lenientFormat) }
@@ -52,13 +63,21 @@ object DateUtils {
         if (termWeeks.isEmpty()) return null
         val todayDate = parseLocalDate(today) ?: return null
 
+        var parsedAny = false
         termWeeks.forEach { w ->
             val start = parseLocalDate(w.startDate)
             val end = parseLocalDate(w.endDate)
-            if (start != null && end != null && !todayDate.isBefore(start) && !todayDate.isAfter(end)) {
-                return w.weekNumber
+            if (start != null && end != null) {
+                parsedAny = true
+                if (!todayDate.isBefore(start) && !todayDate.isAfter(end)) {
+                    return w.weekNumber
+                }
             }
         }
+
+        // 一条都解析不出来 → 说明日期格式没覆盖到，**不能**假装"今天是最后一周"。
+        // 返回 null 让上层退回「学期起始日」那条兜底，至少周次是对的。
+        if (!parsedAny) return null
 
         val firstStart = parseLocalDate(termWeeks.first().startDate)
         if (firstStart != null && todayDate.isBefore(firstStart)) return termWeeks.first().weekNumber

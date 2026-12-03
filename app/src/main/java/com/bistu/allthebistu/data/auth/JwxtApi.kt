@@ -553,8 +553,10 @@ class JwxtApi(
             (0 until arr.length()).mapNotNull { i ->
                 val w = arr.optJSONObject(i) ?: return@mapNotNull null
                 val num = w.optInt("serialNumber", 0)
-                val start = w.optString("startDate", "")
-                val end = w.optString("endDate", "")
+                // 接口给的是「2026-09-07 00:00:00」，只取日期部分再入库：
+                // 下游全是按 yyyy-MM-dd 比较的，带时间串会让严格解析整串失败
+                val start = w.optString("startDate", "").take(10)
+                val end = w.optString("endDate", "").take(10)
                 if (num <= 0 || start.isBlank()) null
                 else TermWeek(weekNumber = num, startDate = start, endDate = end)
             }.sortedBy { it.weekNumber }

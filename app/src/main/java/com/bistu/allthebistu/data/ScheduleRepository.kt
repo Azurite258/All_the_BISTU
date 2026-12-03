@@ -163,8 +163,25 @@ class ScheduleRepository(private val context: Context) {
      */
     private fun isAuthFailure(e: Exception): Boolean = e is SessionExpiredException
 
-    /** 保存到数据库（事务覆盖同一学期的旧数据） */
+    /**
+     * 保存到数据库（事务覆盖同一学期的旧数据）。
+     *
+     * **空结果不许覆盖已有课表**：教务偶尔会"成功返回 0 门课"（校区参数、WAF 拦截后的空壳、
+     * 学期切换瞬间都会这样），一次这样的回包就把用户真实课表清空，是最恶劣的一类数据丢失 ——
+     * 用户没有任何办法自己恢复。所以同一学期本地有课时，空结果直接当失败处理，
+     * 上层会走「读缓存 + 显示错误」的分支，课表还在。
+     */
     suspend fun saveSchedule(data: ScheduleData) = withContext(Dispatchers.IO) {
+        if (data.courses.isEmpty()) {
+            val existing = dao.getCourses(data.termCode)
+            if (existing.isNotEmpty()) {
+                AppLog.w(
+                    TAG,
+                    "拒绝用空结果覆盖 ${data.termCode} 的 ${existing.size} 门课（教务这次返回 0 门）"
+                )
+                throw IllegalStateException("这次没拉到课表，已保留上次的 ${existing.size} 门课")
+            }
+        }
         val now = System.currentTimeMillis()
         dao.replaceSchedule(
             termCode = data.termCode,
