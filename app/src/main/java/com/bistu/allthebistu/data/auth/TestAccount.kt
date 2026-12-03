@@ -3,6 +3,13 @@ package com.bistu.allthebistu.data.auth
 import com.bistu.allthebistu.data.CreditCategory
 import com.bistu.allthebistu.data.ExamArrangement
 import com.bistu.allthebistu.data.StudyReport
+import com.bistu.allthebistu.data.chaoxing.ChaoxingCourse
+import com.bistu.allthebistu.data.chaoxing.ChaoxingExam
+import com.bistu.allthebistu.data.chaoxing.ChaoxingWork
+import com.bistu.allthebistu.data.chaoxing.CourseSyncResult
+import com.bistu.allthebistu.data.chaoxing.NoticeItem
+import com.bistu.allthebistu.data.chaoxing.SyncReport
+import com.bistu.allthebistu.data.chaoxing.WorkStatus
 import com.bistu.allthebistu.data.card.PortalCardApi
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -69,6 +76,140 @@ object TestAccount {
     )
 
     private fun pick(list: List<String>) = list[Random.nextInt(list.size)]
+
+    // ────────────────────────────────────────────────────────────
+    // 超星学习通的虚拟数据
+    // ────────────────────────────────────────────────────────────
+
+    /**
+     * 造一份结构完整的超星同步结果（测试账号专用）。
+     *
+     * 为什么要给测试账号也造超星数据：作业列表页、通知列表、学习页那张卡的
+     * 「待交 N 条」都要有内容才看得出来对不对。而测试账号没有超星会话，
+     * 走真实链路必然拿不到数据，这几个页面就永远只有空态。
+     *
+     * 覆盖面是刻意配的：
+     *  - 未交 3 条（一条今天到期、一条本周内、一条已过截止 → 逾期分组）
+     *  - 待互评 / 待批阅各 1 条（验证它们算「未完成」而不是「已完成」）
+     *  - 已完成 2 条
+     *  - 通知 3 条（2 条未读）
+     *  - 考试 2 场（一场未开始、一场已结束）
+     *
+     * 时间全按「现在」相对算，任何时候打开都合理；每次调用重新生成，
+     * 效果等同于点了一次同步。
+     */
+    fun chaoxingReport(): SyncReport {
+        val now = System.currentTimeMillis()
+        val hour = 3_600_000L
+        val day = 24 * hour
+        fun work(course: String, title: String, status: WorkStatus, dueAt: Long?, remain: String) =
+            ChaoxingWork(
+                courseName = course,
+                title = title,
+                status = status,
+                statusText = status.label,
+                remainText = remain,
+                dueAt = dueAt
+            )
+        fun course(id: Long, name: String, teacher: String, works: List<ChaoxingWork>) =
+            CourseSyncResult(
+                course = ChaoxingCourse(
+                    courseId = id,
+                    classId = id,
+                    cpi = id,
+                    name = name,
+                    teacher = teacher,
+                    retired = false
+                ),
+                works = works
+            )
+
+        val courses = listOf(
+            course(
+                1001L, "形势与政策(1)", "王老师", listOf(
+                    work("形势与政策(1)", "专题四 学习心得", WorkStatus.PENDING, now + 3 * hour, "剩余3小时12分钟"),
+                    work("形势与政策(1)", "第一章测验", WorkStatus.DONE, now - 6 * day, "")
+                )
+            ),
+            course(
+                1002L, "大学英语(3)", "李老师", listOf(
+                    work("大学英语(3)", "Unit 5 词汇自测", WorkStatus.PENDING, now + 2 * day, "剩余2天4小时"),
+                    work("大学英语(3)", "写作作业 · 校园生活", WorkStatus.PEER_REVIEW, now - day, ""),
+                    work("大学英语(3)", "Unit 4 听力", WorkStatus.DONE, now - 9 * day, "")
+                )
+            ),
+            course(
+                1003L, "高等数学(2)", "张老师", listOf(
+                    // 已过截止但仍是「未交」→ 列表里进「已过截止」分组，卡片上会提示逾期条数
+                    work("高等数学(2)", "第七章 习题", WorkStatus.PENDING, now - day - 2 * hour, "")
+                )
+            ),
+            course(
+                1004L, "C语言编程实战A", "陈老师", listOf(
+                    work("C语言编程实战A", "实验三 指针与数组", WorkStatus.GRADING, now - 3 * day, "")
+                )
+            )
+        )
+
+        val notices = listOf(
+            NoticeItem(
+                id = "n1",
+                title = "关于本学期期末考试安排的通知",
+                summary = "各学院：本学期期末考试将于第 17-18 周进行，具体安排请关注教务系统通知。",
+                sender = "教务处",
+                timeText = "今天 09:12",
+                publishedAt = now - 4 * hour,
+                unread = true,
+                url = null
+            ),
+            NoticeItem(
+                id = "n2",
+                title = "形势与政策(1) 调课通知",
+                summary = "本周四第 5-6 节调整到下周二第 3-4 节，教室不变。",
+                sender = "王老师",
+                timeText = "昨天 16:40",
+                publishedAt = now - day,
+                unread = true,
+                url = null
+            ),
+            NoticeItem(
+                id = "n3",
+                title = "图书馆闭馆通知",
+                summary = "本周六因设备检修闭馆一天。",
+                sender = "图书馆",
+                timeText = "11-28 10:30",
+                publishedAt = now - 5 * day,
+                unread = false,
+                url = null
+            )
+        )
+
+        val exams = listOf(
+            ChaoxingExam(
+                courseName = "大学英语(3)",
+                title = "Unit 5 单元测试",
+                startAt = now + 3 * day,
+                endAt = now + 3 * day + 2 * hour,
+                statusText = "未开始"
+            ),
+            ChaoxingExam(
+                courseName = "高等数学(2)",
+                title = "第七章 随堂测",
+                startAt = now - 2 * day,
+                endAt = now - 2 * day + hour,
+                statusText = "已结束"
+            )
+        )
+
+        return SyncReport(
+            startedAt = now - 42_000L,
+            finishedAt = now,
+            courses = courses,
+            unreadNotices = notices.count { it.unread },
+            notices = notices,
+            exams = exams
+        )
+    }
 
     /** 每次登录都换一套随机身份，方便反复测界面 */
     fun newProfile(): Profile {

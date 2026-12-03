@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModelProvider
 import com.bistu.allthebistu.data.Source
+import com.bistu.allthebistu.data.auth.TestAccount
 import com.bistu.allthebistu.data.prefs.AppFontScale
 import com.bistu.allthebistu.data.prefs.AppIconManager
 import com.bistu.allthebistu.data.prefs.CustomIconStore
@@ -204,7 +205,10 @@ private fun AppRoot(
 
     // ── 超星学习通：登录态 + 同步结果（入口只有学习页那张卡，没有中间页）──
     val chaoxingSession = remember { ChaoxingSession(context) }
-    val chaoxingLoggedIn by chaoxingSession.loggedIn.collectAsState()
+    val chaoxingSessionLoggedIn by chaoxingSession.loggedIn.collectAsState()
+    // 测试账号（00000000）没有超星会话，但界面按「已登录」渲染，数据全部来自 TestAccount
+    val isTestAccount = AuthHolder.isTestSession
+    val chaoxingLoggedIn = chaoxingSessionLoggedIn || isTestAccount
     val chaoxingAccountId by chaoxingSession.accountId.collectAsState()
     var lastChaoxingAccountId by remember { mutableStateOf(chaoxingAccountId) }
     var chaoxingSyncJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
@@ -230,7 +234,9 @@ private fun AppRoot(
     var chaoxingSyncing by remember { mutableStateOf(false) }
     var chaoxingExamSyncing by remember { mutableStateOf(false) }
     var chaoxingProgress by remember { mutableStateOf("") }
-    var chaoxingReport by remember { mutableStateOf<SyncReport?>(null) }
+    var chaoxingReport by remember {
+        mutableStateOf(if (AuthHolder.isTestSession) TestAccount.chaoxingReport() else null)
+    }
     // 作业/考试/通知清单二级页；worksInitialTab 决定进去落在哪个页签
     var showWorks by rememberSaveable { mutableStateOf(false) }
     var worksInitialTab by rememberSaveable { mutableStateOf(0) }
@@ -244,9 +250,9 @@ private fun AppRoot(
     LaunchedEffect(Unit) {
         // 只有「还登着」才把上次的缓存顶上去：退出登录后缓存会被 UserDataCleaner 清掉，
         // 但万一 Cookie 是被外部清掉的（换机、清数据），也不该把上一个账号的作业显示出来
-        if (chaoxingReport == null && chaoxingLoggedIn) {
+        if (chaoxingReport == null && chaoxingSessionLoggedIn && !AuthHolder.isTestSession) {
             val cached = withContext(Dispatchers.IO) { chaoxingStore.load() }
-            if (chaoxingLoggedIn) chaoxingReport = cached
+            if (chaoxingSessionLoggedIn) chaoxingReport = cached
         }
         // 启动时补一次作业提醒重排：AlarmManager 里的闹钟不跨进程死亡存活，
         // 上次排的也可能已经过期（作业交了 / 时间过了）
@@ -357,6 +363,13 @@ private fun AppRoot(
      */
     fun syncChaoxing() {
         if (chaoxingSyncing) return
+        // 测试账号没有真实会话：这里的「同步」= 重新生成一份本地示例数据，
+        // 效果是剩余时间刷新一遍，也能验证三档筛选与逾期分组
+        if (AuthHolder.isTestSession) {
+            chaoxingReport = TestAccount.chaoxingReport()
+            toast(context, "测试账号：已重新生成示例数据")
+            return
+        }
         val startFingerprint = chaoxingSession.sessionFingerprint()
         chaoxingSyncJob = scope.launch {
             chaoxingSyncing = true
@@ -407,6 +420,12 @@ private fun AppRoot(
         // 没有课程列表就没法逐门课查考试 —— 空手查会把 22 个请求全打到空气里
         val base = chaoxingReport ?: run {
             toast(context, "先同步一次作业，拿到课程列表再查考试")
+            return
+        }
+        // 测试账号：考试也在假数据里，重新生成一份即可，不打网络
+        if (AuthHolder.isTestSession) {
+            chaoxingReport = TestAccount.chaoxingReport()
+            toast(context, "测试账号：已重新生成示例考试")
             return
         }
         val courses = base.courses.map { it.course }
@@ -495,10 +514,15 @@ private fun AppRoot(
     // 这里再跟着 chaoxingLoggedIn 变一次就会重复跑两遍全量同步
     val chaoxingLoggedInAtStart = remember { chaoxingLoggedIn }
     LaunchedEffect(Unit) {
-        if (chaoxingLoggedInAtStart && !startupChaoxingSynced) {
+        if (chaoxingLoggedInAtStart && !startupChaoxingSynced && !isTestAccount) {
             startupChaoxingSynced = true
             if (chaoxingReport?.fatal == null) syncChaoxing()
         }
+    }
+
+    // 测试账号进出时补一份 / 清掉本地假数据
+    LaunchedEffect(isTestAccount) {
+        if (isTestAccount) chaoxingReport = TestAccount.chaoxingReport()
     }
 
     // AuthHolder.isLoggedIn 是 Compose 状态：从登录页返回后这里能立刻观察到变化
