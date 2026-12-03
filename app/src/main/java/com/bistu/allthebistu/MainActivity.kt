@@ -485,6 +485,22 @@ private fun AppRoot(
         }
     }
 
+    // 每次打开 App 刷一次超星数据。
+    //
+    // 用户的要求是「别在我点开学习页/点作业的时候才刷，等太久」，所以把刷新统一收到启动：
+    // 冷启动时后台跑一次同步，界面先显示上次缓存。rememberSaveable 保证只在
+    // Activity 首次创建时触发（旋屏之类的重建不会再打一遍网络），进程被杀后重开算新的一次。
+    var startupChaoxingSynced by rememberSaveable { mutableStateOf(false) }
+    // 只按「进入界面那一刻的登录态」判断：登录页返回后的那次同步由 awaitingChaoxingLogin 负责，
+    // 这里再跟着 chaoxingLoggedIn 变一次就会重复跑两遍全量同步
+    val chaoxingLoggedInAtStart = remember { chaoxingLoggedIn }
+    LaunchedEffect(Unit) {
+        if (chaoxingLoggedInAtStart && !startupChaoxingSynced) {
+            startupChaoxingSynced = true
+            if (chaoxingReport?.fatal == null) syncChaoxing()
+        }
+    }
+
     // AuthHolder.isLoggedIn 是 Compose 状态：从登录页返回后这里能立刻观察到变化
     val authLoggedIn = AuthHolder.isLoggedIn
     LaunchedEffect(authLoggedIn) { viewModel.onAuthChanged(authLoggedIn) }
@@ -580,14 +596,18 @@ private fun AppRoot(
                     onOpenTextbooks = { showTextbooks = true },
                     textbookCount = textbooks.size,
                     onOpenChaoxing = {
-                        // 没有中间页：没登录就直接进网页登录，登录过就直接同步。
-                        // 上次同步整体失败（Cookie 过期等）也算没登录——否则点了只会再失败一次。
+                        // 点卡片只做一件事：进作业列表。
+                        //
+                        // 以前已登录时点它就顺手跑一次全量同步（22 门课挨个拉），
+                        // 用户只是想看「还有啥要交」，却要等半分钟 —— 反馈很明确：很烦。
+                        // 现在刷新的时机只有一个：打开 App 时（见下面的启动同步）。
+                        // 上次整体失败（Cookie 过期等）仍按未登录处理，否则点进去也是空的。
                         val needLogin = !chaoxingLoggedIn || chaoxingReport?.fatal != null
                         if (needLogin) {
                             awaitingChaoxingLogin = true
                             ChaoxingLoginActivity.start(context)
                         } else {
-                            syncChaoxing()
+                            openWorks(0)
                         }
                     },
                     onReloginChaoxing = {
@@ -595,6 +615,7 @@ private fun AppRoot(
                         ChaoxingLoginActivity.start(context)
                     },
                     onOpenWorks = { openWorks(0) },
+                    onOpenExams = { openWorks(1) },
                     onOpenNotices = { openWorks(2) },
                     chaoxingLoggedIn = chaoxingLoggedIn,
                     chaoxingSyncing = chaoxingSyncing,

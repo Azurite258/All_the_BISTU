@@ -71,6 +71,7 @@ fun StudyScreen(
     onReloginChaoxing: () -> Unit = {},
     /** 点卡片上的「查看全部」→ 打开作业/考试/通知清单页 */
     onOpenWorks: () -> Unit = {},
+    onOpenExams: () -> Unit = onOpenWorks,
     /** 点「通知未读」数字 → 打开清单页的通知页签 */
     onOpenNotices: () -> Unit = {},
     /** 超星是否已登录（决定卡片副标题） */
@@ -247,7 +248,8 @@ fun StudyScreen(
                     report = chaoxingReport,
                     onClick = onOpenChaoxing,
                     onLongClick = onReloginChaoxing,
-                    onOpenWorks = onOpenWorks
+                    onOpenWorks = onOpenWorks,
+                    onOpenExams = onOpenExams
                 )
 
                 Spacer(Modifier.height(LocalUiMetrics.current.cardGap))

@@ -48,6 +48,8 @@ fun ChaoxingEntryCard(
     onLongClick: () -> Unit = {},
     /** 点「查看全部」→ 打开作业清单页 */
     onOpenWorks: () -> Unit = {},
+    /** 未登录那张卡上的「考试」→ 直接落在考试页签（教务的数据，和超星登录无关） */
+    onOpenExams: () -> Unit = onOpenWorks,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -91,7 +93,7 @@ fun ChaoxingEntryCard(
                 color = colors.onSurfaceVariant,
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
-                    .clickable(onClick = onOpenWorks)
+                    .clickable(onClick = onOpenExams)
                     .padding(horizontal = 8.dp, vertical = 4.dp)
             )
             Spacer(Modifier.width(2.dp))

@@ -106,7 +106,9 @@ fun ChaoxingWorksScreen(
     val colors = MaterialTheme.colorScheme
     val metrics = LocalUiMetrics.current
     var tab by rememberSaveable(initialTab) { mutableStateOf(initialTab.coerceIn(0, 2)) }
-    var onlyPending by rememberSaveable { mutableStateOf(true) }
+    // 三档筛选：全部 / 未完成 / 已完成。默认「未完成」——
+    // 用户点进作业列表就是为了看「还有啥要交」，已交的对他只是噪音
+    var workFilter by rememberSaveable { mutableStateOf(WorkFilter.PENDING) }
     // 倒计时按分钟走：打开着这一页跨过零点时，「明天」要自己变成「今天」
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
@@ -240,8 +242,8 @@ fun ChaoxingWorksScreen(
             tab == 0 -> WorksList(
                 report = requireNotNull(report),
                 now = now,
-                onlyPending = onlyPending,
-                onTogglePending = { onlyPending = it },
+                filter = workFilter,
+                onFilterChange = { workFilter = it },
                 onOpenWork = onOpenWork
             )
 
@@ -293,13 +295,21 @@ private fun TabChip(text: String, selected: Boolean, onClick: () -> Unit) {
 private fun WorksList(
     report: SyncReport,
     now: Long,
-    onlyPending: Boolean,
-    onTogglePending: (Boolean) -> Unit,
+    filter: WorkFilter,
+    onFilterChange: (WorkFilter) -> Unit,
     onOpenWork: (ChaoxingWork) -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
     val metrics = LocalUiMetrics.current
-    val works = if (onlyPending) report.pendingWorks else report.allWorks
+    val all = report.allWorks
+    // 「已完成」只认 DONE；待互评 / 待批阅 / 未知都还算没结束
+    val done = all.filter { it.status == WorkStatus.DONE }
+    val pending = all.filter { it.status != WorkStatus.DONE }
+    val works = when (filter) {
+        WorkFilter.PENDING -> pending
+        WorkFilter.DONE -> done
+        WorkFilter.ALL -> all
+    }
 
     // 分组：同一个桶连续排在一起，靠 [DueBucket.ordinal] 排序
     val grouped = remember(works, now) {
@@ -322,9 +332,11 @@ private fun WorksList(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.padding(bottom = 4.dp)
             ) {
-                FilterText("待交 ${report.pendingCount}", onlyPending) { onTogglePending(true) }
-                Spacer(Modifier.width(10.dp))
-                FilterText("全部 ${report.workCount}", !onlyPending) { onTogglePending(false) }
+                FilterText("未完成 ${pending.size}", filter == WorkFilter.PENDING) { onFilterChange(WorkFilter.PENDING) }
+                Spacer(Modifier.width(8.dp))
+                FilterText("已完成 ${done.size}", filter == WorkFilter.DONE) { onFilterChange(WorkFilter.DONE) }
+                Spacer(Modifier.width(8.dp))
+                FilterText("全部 ${all.size}", filter == WorkFilter.ALL) { onFilterChange(WorkFilter.ALL) }
                 Spacer(Modifier.weight(1f))
                 if (report.overdueCount > 0) {
                     Text(
@@ -339,8 +351,16 @@ private fun WorksList(
         if (works.isEmpty()) {
             item {
                 HintCard(
-                    title = if (onlyPending) "没有待交作业" else "一条作业都没有",
-                    body = if (onlyPending) "都交完了，或者这门课本来就没作业" else "同步一下试试"
+                    title = when (filter) {
+                        WorkFilter.PENDING -> "没有未完成的作业"
+                        WorkFilter.DONE -> "还没有已完成的作业"
+                        WorkFilter.ALL -> "一条作业都没有"
+                    },
+                    body = when (filter) {
+                        WorkFilter.PENDING -> "都交完了，或者这门课本来就没作业"
+                        WorkFilter.DONE -> "交过之后会自动出现在这里"
+                        WorkFilter.ALL -> "点右上角「同步」拉一次"
+                    }
                 )
             }
         }
@@ -954,6 +974,9 @@ private fun EmptyState(title: String, body: String, action: Pair<String, () -> U
 }
 
 // ────────────────────────────── 时间 ──────────────────────────────
+
+/** 作业列表的筛选档位：默认「未完成」，因为用户点进来就是想知道「还有啥要交」 */
+internal enum class WorkFilter { PENDING, DONE, ALL }
 
 /** 作业按截止时间分到哪个桶里 */
 internal enum class DueBucket(val label: String) {
