@@ -16,6 +16,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bistu.allthebistu.ui.theme.styleCard
+import com.bistu.allthebistu.ui.theme.CardChevron
+import com.bistu.allthebistu.ui.theme.cardPadding
 
 /**
  * 学习页上的「AI 学习计划」入口卡。
@@ -36,7 +38,7 @@ fun AiPlanEntryCard(
             .fillMaxWidth()
             .styleCard()
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 13.dp)
+            .cardPadding()
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -46,11 +48,7 @@ fun AiPlanEntryCard(
                 color = colors.onSurface,
                 modifier = Modifier.weight(1f)
             )
-            Text(
-                text = "›",
-                fontSize = 16.sp,
-                color = colors.onSurfaceVariant.copy(alpha = 0.7f)
-            )
+            CardChevron()
         }
         Spacer(Modifier.height(3.dp))
         Text(

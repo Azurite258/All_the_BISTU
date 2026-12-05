@@ -25,6 +25,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bistu.allthebistu.data.chaoxing.SyncReport
 import com.bistu.allthebistu.data.chaoxing.WorkStatus
+import com.bistu.allthebistu.ui.theme.CardChevron
+import com.bistu.allthebistu.ui.theme.CardSpec
+import com.bistu.allthebistu.ui.theme.cardPadding
 import com.bistu.allthebistu.ui.theme.styleCard
 
 /**
@@ -66,7 +69,7 @@ fun ChaoxingEntryCard(
                 .fillMaxWidth()
                 .styleCard()
                 .clickable(onClick = onClick)
-                .padding(horizontal = 16.dp, vertical = 15.dp),
+                .cardPadding(),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
@@ -104,7 +107,7 @@ fun ChaoxingEntryCard(
                 color = colors.primary
             )
             Spacer(Modifier.width(2.dp))
-            Text(text = "›", fontSize = 16.sp, color = colors.primary)
+            CardChevron(enabled = true)
         }
         return
     }
@@ -118,7 +121,7 @@ fun ChaoxingEntryCard(
                 onClick = onClick,
                 onLongClick = onLongClick
             )
-            .padding(horizontal = 16.dp, vertical = 13.dp)
+            .cardPadding()
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -138,20 +141,21 @@ fun ChaoxingEntryCard(
                     .padding(horizontal = 5.dp, vertical = 1.dp)
             )
             Spacer(Modifier.weight(1f))
-            if (!syncing) {
-                Text(
-                    text = "›",
-                    fontSize = 16.sp,
-                    color = colors.onSurfaceVariant.copy(alpha = 0.7f)
-                )
-            }
+            // 表头不再放箭头：卡片底部那行「查看全部作业与考试 ›」已经是入口，
+            // 一张卡里两个箭头，亮度还不一样，看着像两套东西
         }
-        Spacer(Modifier.height(3.dp))
-        Text(
-            text = subtitle(syncing, progress, report, pending.size),
-            fontSize = 12.sp,
-            color = if (report?.fatal != null && !syncing) colors.error else colors.onSurfaceVariant
-        )
+        // 副标题只在「同步中 / 没数据 / 同步失败」时出现。
+        // 正常有数据时不写「待交 23 条 · 共 58 条」——下面列了哪几条、入口写了几条，
+        // 同一句话在一张卡里说三遍，用户看到的全是重复信息。
+        val sub = subtitle(syncing, progress, report)
+        if (sub != null) {
+            Spacer(Modifier.height(3.dp))
+            Text(
+                text = sub,
+                fontSize = CardSpec.metaSize,
+                color = if (report?.fatal != null && !syncing) colors.error else colors.onSurfaceVariant
+            )
+        }
 
         // 待交作业直接列在这张卡上，最多 3 条（再多就不该塞在卡片里了）
         if (!syncing && pending.isNotEmpty()) {
@@ -178,14 +182,6 @@ fun ChaoxingEntryCard(
                     )
                 }
             }
-            if (pending.size > 3) {
-                Spacer(Modifier.height(3.dp))
-                Text(
-                    text = "还有 ${pending.size - 3} 条待交…",
-                    fontSize = 11.sp,
-                    color = colors.onSurfaceVariant
-                )
-            }
         }
 
         // 卡片上最多只能列 3 条，剩下的必须有个去处 —— 否则 20 条待交作业
@@ -205,33 +201,34 @@ fun ChaoxingEntryCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (pending.isEmpty()) "查看全部作业和考试" else "查看全部 ${pending.size} 条待交",
-                    fontSize = 12.sp,
+                    text = "查看全部作业与考试",
+                    fontSize = 13.sp,
                     fontWeight = FontWeight.Medium,
-                    color = colors.primary
+                    color = colors.primary,
+                    modifier = Modifier.weight(1f)
                 )
-                Spacer(Modifier.weight(1f))
-                Text(
-                    text = "›",
-                    fontSize = 15.sp,
-                    color = colors.primary
-                )
+                CardChevron(enabled = true)
             }
         }
     }
 }
 
+/**
+ * 卡片副标题。
+ *
+ * 只有三种情况需要它：正在同步、从没同步过、上次同步整体失败。
+ * 正常有数据时返回 null —— 条数不在这里重复（列表里有几条、入口写着「查看全部」），
+ * 一张卡里把「待交 23 条 · 共 58 条」说三遍是纯噪音。
+ */
 private fun subtitle(
     syncing: Boolean,
     progress: String,
     report: SyncReport?,
-    pendingCount: Int,
-): String = when {
+): String? = when {
     syncing -> progress.ifBlank { "正在同步作业…" }
     report == null -> "已登录 · 点一下同步作业"
     report.fatal != null -> "同步没成功：${report.fatal}（点一下重新登录）"
-    pendingCount > 0 -> "待交 $pendingCount 条 · 共 ${report.workCount} 条作业"
-    else -> "共 ${report.workCount} 条作业，都交了"
+    else -> null
 }
 
 /** "剩余90小时37分钟" → "90小时37分钟"，卡片上省两个字的宽度 */

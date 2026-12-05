@@ -36,6 +36,8 @@ import com.bistu.allthebistu.ui.schedule.ScheduleUiState
 import com.bistu.allthebistu.ui.schedule.TERM_START_DATE as TERM_START_OF_TERM
 import com.bistu.allthebistu.ui.theme.HyperSpacing
 import com.bistu.allthebistu.ui.theme.LocalUiMetrics
+import com.bistu.allthebistu.ui.theme.CardSpec
+import com.bistu.allthebistu.ui.theme.cardPadding
 import com.bistu.allthebistu.ui.theme.styleCard
 import com.bistu.allthebistu.ui.theme.pageBackgroundColor
 import java.util.Calendar
@@ -305,7 +307,7 @@ private fun SemesterOverviewCard(
             .fillMaxWidth()
             .styleCard()
             .clickable(enabled = !syncing, onClick = onClick)
-            .padding(16.dp)
+            .cardPadding()
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -615,19 +617,19 @@ private fun HintCard(title: String, body: String) {
         modifier = Modifier
             .fillMaxWidth()
             .styleCard()
-            .padding(16.dp)
+            .cardPadding()
     ) {
         Text(
             text = title,
-            fontSize = 14.sp,
+            fontSize = CardSpec.titleSize,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface
         )
         Spacer(Modifier.height(4.dp))
         Text(
             text = body,
-            fontSize = 12.sp,
-            lineHeight = 17.sp,
+            fontSize = CardSpec.bodySize,
+            lineHeight = 20.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }

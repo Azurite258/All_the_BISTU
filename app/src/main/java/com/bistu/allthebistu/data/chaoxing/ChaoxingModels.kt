@@ -53,7 +53,16 @@ data class ChaoxingWork(
     val dueAt: Long?,
     /** 作业详情页直链（含 workId / answerId） */
     val detailUrl: String? = null,
-)
+) {
+    /**
+     * 「忽略这条作业」用的稳定键：课程名 + 标题。
+     *
+     * 不用 detailUrl：接口有时候不给链接（未开放、解析失败），而同一个 workId
+     * 在列表页和详情页还可能不同。课程 + 标题跨多次同步是稳定的，
+     * 老师重发同名作业时最坏情况是「两条一起被忽略」，比「忽略不生效」可接受。
+     */
+    val ignoreKey: String get() = courseName + '\u0001' + title
+}
 
 /** 单门课的同步结果；[error] 非空表示这门课失败了，但不影响其它课 */
 data class CourseSyncResult(
@@ -178,4 +187,20 @@ data class SyncReport(
     /** 考试按开考时间升序，没时间的垫底 */
     val sortedExams: List<ChaoxingExam>
         get() = exams.sortedWith(compareBy(nullsLast()) { it.startAt })
+
+    /**
+     * 去掉用户手动忽略的作业，返回一份**新的报告**（不修改原对象）。
+     *
+     * 玩法是「展示层过滤」：同步、缓存、编解码都还按完整数据走，
+     * 只有界面看的那份少几条。这样取消忽略（或换个账号）时数据还在，
+     * 不需要重新同步一次 20 门课。
+     */
+    fun withoutIgnored(ignored: Set<String>): SyncReport {
+        if (ignored.isEmpty()) return this
+        val kept = courses.map { course ->
+            val works = course.works.filterNot { it.ignoreKey in ignored }
+            if (works.size == course.works.size) course else course.copy(works = works)
+        }
+        return copy(courses = kept)
+    }
 }

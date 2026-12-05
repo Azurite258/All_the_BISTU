@@ -28,8 +28,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -56,7 +58,10 @@ import com.bistu.allthebistu.data.chaoxing.WorkStatus
 import com.bistu.allthebistu.data.examCountdownText
 import com.bistu.allthebistu.data.examPlaceText
 import com.bistu.allthebistu.data.examWhenText
+import com.bistu.allthebistu.ui.theme.CardChevron
+import com.bistu.allthebistu.ui.theme.CardSpec
 import com.bistu.allthebistu.ui.theme.LocalUiMetrics
+import com.bistu.allthebistu.ui.theme.cardPadding
 import com.bistu.allthebistu.ui.theme.pageBackgroundColor
 import com.bistu.allthebistu.ui.theme.styleCard
 import kotlinx.coroutines.delay
@@ -99,6 +104,12 @@ fun ChaoxingWorksScreen(
     onOpenExam: (ChaoxingExam) -> Unit,
     /** 点通知 → 有链接就开内置 WebView */
     onOpenNotice: (NoticeItem) -> Unit = {},
+    /** 已忽略的作业条数（只在筛选行上显示一个「恢复」入口） */
+    ignoredCount: Int = 0,
+    /** 长按确认后忽略这条作业 */
+    onIgnoreWork: (ChaoxingWork) -> Unit = {},
+    /** 一次性恢复所有被忽略的作业 */
+    onRestoreIgnored: () -> Unit = {},
     /** 进页面时定位到哪个页签：0 作业 / 1 考试 / 2 通知（学习页「通知未读」点进来用 2） */
     initialTab: Int = 0,
     modifier: Modifier = Modifier
@@ -236,7 +247,9 @@ fun ChaoxingWorksScreen(
             tab == 0 && (report == null || report.fatal != null) -> EmptyState(
                 title = if (!loggedIn) "还没登录学习通" else "还没有数据",
                 body = report?.fatal ?: "点右上角「同步」拉一次，之后每次打开都会先显示上次结果",
-                action = if (loggedIn) "立即同步" to onSync else null
+                action = if (loggedIn) "立即同步" to onSync else null,
+                // 这个空态直接挂在 Box 里（不在 LazyColumn 的 contentPadding 里），得自己补页面留白
+                modifier = Modifier.padding(metrics.pagePadding)
             )
 
             tab == 0 -> WorksList(
@@ -244,7 +257,10 @@ fun ChaoxingWorksScreen(
                 now = now,
                 filter = workFilter,
                 onFilterChange = { workFilter = it },
-                onOpenWork = onOpenWork
+                onOpenWork = onOpenWork,
+                ignoredCount = ignoredCount,
+                onIgnore = onIgnoreWork,
+                onRestoreIgnored = onRestoreIgnored
             )
 
             tab == 1 -> ExamsList(
@@ -297,10 +313,15 @@ private fun WorksList(
     now: Long,
     filter: WorkFilter,
     onFilterChange: (WorkFilter) -> Unit,
-    onOpenWork: (ChaoxingWork) -> Unit
+    onOpenWork: (ChaoxingWork) -> Unit,
+    ignoredCount: Int,
+    onIgnore: (ChaoxingWork) -> Unit,
+    onRestoreIgnored: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
     val metrics = LocalUiMetrics.current
+    // 长按弹出的「忽略这条作业？」——只在这一页里待着，不动全局状态
+    var confirmIgnore by remember { mutableStateOf<ChaoxingWork?>(null) }
     val all = report.allWorks
     // 「已完成」只认 DONE；待互评 / 待批阅 / 未知都还算没结束
     val done = all.filter { it.status == WorkStatus.DONE }
@@ -341,8 +362,21 @@ private fun WorksList(
                 if (report.overdueCount > 0) {
                     Text(
                         text = "${report.overdueCount} 条已逾期",
-                        fontSize = 11.sp,
+                        fontSize = CardSpec.metaSize,
                         color = Color(0xFFC62828)
+                    )
+                }
+                // 忽略是不可见的操作，必须留一条「找回来」的路，否则用户误触就再也看不到那条作业
+                if (ignoredCount > 0) {
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        text = "已忽略 $ignoredCount · 恢复",
+                        fontSize = CardSpec.metaSize,
+                        color = colors.onSurfaceVariant,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(onClick = onRestoreIgnored)
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
                     )
                 }
             }
@@ -379,14 +413,57 @@ private fun WorksList(
             // （老师重发、复制作业、或者两条都推不出截止时间 → dueAt 都是 null）。
             // 只按内容拼 key 会撞 key，LazyColumn 会直接抛 IllegalArgumentException 整页崩掉
             itemsIndexed(list, key = { index, _ -> "${bucket.name}#$index" }) { _, work ->
-                WorkRow(work = work, now = now, onClick = { onOpenWork(work) })
+                WorkRow(
+                    work = work,
+                    now = now,
+                    onClick = { onOpenWork(work) },
+                    onLongClick = { confirmIgnore = work }
+                )
             }
         }
+    }
+
+    // 长按 → 确认是否忽略。用系统对话框而不是底部弹层：这里只有一个二选一，
+    // 弹层反而要用户再滑一下，反而更慢
+    confirmIgnore?.let { work ->
+        AlertDialog(
+            onDismissRequest = { confirmIgnore = null },
+            title = {
+                Text(
+                    text = "忽略这条作业？",
+                    fontSize = CardSpec.titleSize,
+                    fontWeight = FontWeight.SemiBold
+                )
+            },
+            text = {
+                Text(
+                    text = "「${work.title.ifBlank { work.courseName }}」会从列表和待交数量里隐藏。\n" +
+                        "同步回来的数据本身不受影响，筛选行右边的「已忽略」可以随时恢复。",
+                    fontSize = CardSpec.bodySize,
+                    lineHeight = 20.sp
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    onIgnore(work)
+                    confirmIgnore = null
+                }) { Text("忽略") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmIgnore = null }) { Text("取消") }
+            }
+        )
     }
 }
 
 @Composable
-private fun WorkRow(work: ChaoxingWork, now: Long, onClick: () -> Unit) {
+@OptIn(ExperimentalFoundationApi::class)
+private fun WorkRow(
+    work: ChaoxingWork,
+    now: Long,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit = {}
+) {
     val colors = MaterialTheme.colorScheme
     val done = work.status == WorkStatus.DONE
     val overdue = !done && work.dueAt != null && work.dueAt < now
@@ -395,13 +472,16 @@ private fun WorkRow(work: ChaoxingWork, now: Long, onClick: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .styleCard()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 12.dp)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .cardPadding()
     ) {
+        // 课程名必须 weight(1f) 吃掉剩余宽度，箭头才会被顶到最右边。
+        // 之前写的是 weight(1f, fill = false) 再加一个 Spacer(weight(1f))，
+        // 两个 weight 抢剩余空间，课程名一长箭头就跟着往左缩。
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = work.courseName,
-                fontSize = 11.sp,
+                fontSize = CardSpec.metaSize,
                 color = colors.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -410,16 +490,12 @@ private fun WorkRow(work: ChaoxingWork, now: Long, onClick: () -> Unit) {
             Spacer(Modifier.width(8.dp))
             StatusChip(work.status)
             Spacer(Modifier.weight(1f))
-            Text(
-                text = "›",
-                fontSize = 15.sp,
-                color = colors.onSurfaceVariant.copy(alpha = 0.6f)
-            )
+            CardChevron()
         }
         Spacer(Modifier.height(3.dp))
         Text(
             text = work.title.ifBlank { "（无标题作业）" },
-            fontSize = 14.sp,
+            fontSize = CardSpec.titleSize,
             fontWeight = FontWeight.Medium,
             color = if (done) colors.onSurfaceVariant else colors.onSurface,
             textDecoration = if (done) TextDecoration.LineThrough else null,
@@ -429,7 +505,7 @@ private fun WorkRow(work: ChaoxingWork, now: Long, onClick: () -> Unit) {
         Spacer(Modifier.height(4.dp))
         Text(
             text = dueText(work.dueAt, now, work.remainText),
-            fontSize = 11.sp,
+            fontSize = CardSpec.metaSize,
             color = if (overdue) Color(0xFFC62828) else colors.onSurfaceVariant
         )
     }
@@ -494,7 +570,10 @@ private fun NoticesList(
                 else -> "没有通知"
             },
             body = error ?: if (!loggedIn) "登录学习通后，同步时会一起把通知读进来" else "点右上角「同步」拉一次",
-            onClick = if (syncing || !loggedIn) null else onSync
+            onClick = if (syncing || !loggedIn) null else onSync,
+            // LazyColumn 有 contentPadding，这里的空态是直接返回的，得自己补页面留白，
+            // 否则会贴着屏幕边 —— 和作业页那种「卡在列表里」的宽度对不上
+            modifier = Modifier.padding(LocalUiMetrics.current.pagePadding)
         )
         return
     }
@@ -520,7 +599,7 @@ private fun NoticesList(
                     modifier = Modifier
                         .fillMaxWidth()
                         .styleCard()
-                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                        .cardPadding()
                 )
             }
         }
@@ -534,7 +613,7 @@ private fun NoticesList(
                         if (notice.url != null) onOpenNotice(notice)
                         else expandedKey = if (expanded) "" else notice.stableKey()
                     }
-                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                    .cardPadding()
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (notice.unread) {
@@ -548,7 +627,7 @@ private fun NoticesList(
                     }
                     Text(
                         text = notice.title.ifBlank { "（无标题通知）" },
-                        fontSize = 13.5.sp,
+                        fontSize = CardSpec.titleSize,
                         fontWeight = if (notice.unread) FontWeight.SemiBold else FontWeight.Medium,
                         color = colors.onSurface,
                         maxLines = 2,
@@ -677,7 +756,9 @@ private fun ExamsList(
                     body = when {
                         loading -> "一般一两秒"
                         !jwxtLoggedIn -> "考试时间地点是教务系统的数据，登录后才有"
-                        error != null -> error
+                        // 以前这里直接把 error 原文贴上来（"四种调法都没返回数据（GET+XNXQDM → 12566 字节…）"），
+                        // 那是给我们排障看的，用户只会觉得它坏了。原文仍然写进诊断日志
+                        error != null -> "教务接口这次没返回数据，点这里再查一次；详细原因在「我的 → 诊断日志」"
                         else -> "等教务排考后会出现在这里；也可以点这里再查一次"
                     },
                     onClick = if (loading) null else onRefreshJwxt
@@ -698,37 +779,27 @@ private fun ExamsList(
         }
 
         // ── 超星考试（第二段）──
+        // 表头和上面「教务考试安排」用同一个 SectionHeader：以前这里手写了一个
+        // 「学习通考试 · N」+ 蓝色「查一次」，字号、内边距、颜色都和上面那行不一样，
+        // 两段并排看着像两个不同模块拼起来的
         item(key = "cx-header") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 10.dp, bottom = 2.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "学习通考试 · ${chaoxingExams.size}",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = colors.onSurfaceVariant
-                )
-                Spacer(Modifier.weight(1f))
-                Text(
-                    text = if (chaoxingExamSyncing) "查取中…" else "查一次",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = if (chaoxingExamSyncing) colors.onSurfaceVariant else colors.primary,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(enabled = !chaoxingExamSyncing, onClick = onSyncChaoxing)
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                )
-            }
+            SectionHeader(
+                title = "学习通考试",
+                count = chaoxingExams.size,
+                trailing = if (chaoxingExamSyncing) "查取中…" else "查一次",
+                onTrailingClick = if (chaoxingExamSyncing) null else onSyncChaoxing
+            )
         }
         if (chaoxingExams.isEmpty()) {
             item(key = "cx-empty") {
                 HintCard(
                     title = "学习通里没有查到考试",
-                    body = report?.examError ?: "学习通的「考试」本质是任务型作业，有截止时间；这里列出来只是方便查看",
+                    // 接口的原始错误（含字节数、URL）只进日志，界面上给一句人话
+                    body = if (report?.examError != null) {
+                        "学习通这次没返回考试数据，点这里再查一次；详细原因在「我的 → 诊断日志」"
+                    } else {
+                        "学习通的「考试」本质是任务型作业，有截止时间；这里列出来只是方便查看"
+                    },
                     onClick = if (chaoxingExamSyncing) null else onSyncChaoxing
                 )
             }
@@ -739,11 +810,11 @@ private fun ExamsList(
                     .fillMaxWidth()
                     .styleCard()
                     .clickable(enabled = exam.url != null) { onOpenExam(exam) }
-                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                    .cardPadding()
             ) {
                 Text(
                     text = exam.courseName,
-                    fontSize = 11.sp,
+                    fontSize = CardSpec.metaSize,
                     color = colors.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -751,7 +822,7 @@ private fun ExamsList(
                 Spacer(Modifier.height(3.dp))
                 Text(
                     text = exam.title.ifBlank { "（未命名考试）" },
-                    fontSize = 14.sp,
+                    fontSize = CardSpec.titleSize,
                     fontWeight = FontWeight.Medium,
                     color = colors.onSurface,
                     maxLines = 2,
@@ -760,7 +831,7 @@ private fun ExamsList(
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = examTimeText(exam),
-                    fontSize = 11.sp,
+                    fontSize = CardSpec.metaSize,
                     color = if (exam.statusText.contains("进行中")) colors.primary else colors.onSurfaceVariant
                 )
             }
@@ -809,7 +880,7 @@ private fun ExamCard(exam: ExamArrangement, now: Long) {
                     copyText(context, text, "已复制完整考试信息")
                 }
             )
-            .padding(horizontal = 14.dp, vertical = 12.dp)
+            .cardPadding()
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -855,7 +926,7 @@ private fun ExamCard(exam: ExamArrangement, now: Long) {
             Spacer(Modifier.weight(1f))
             Text(
                 text = examWhenText(exam.startAt, exam.endAt, exam.timeText),
-                fontSize = 11.sp,
+                fontSize = CardSpec.metaSize,
                 color = colors.onSurfaceVariant
             )
         }
@@ -864,7 +935,7 @@ private fun ExamCard(exam: ExamArrangement, now: Long) {
             Spacer(Modifier.height(5.dp))
             Text(
                 text = place,
-                fontSize = 12.sp,
+                fontSize = CardSpec.bodySize,
                 color = if (finished) colors.onSurfaceVariant else colors.onSurface
             )
         }
@@ -872,7 +943,7 @@ private fun ExamCard(exam: ExamArrangement, now: Long) {
             Spacer(Modifier.height(3.dp))
             Text(
                 text = exam.note,
-                fontSize = 11.sp,
+                fontSize = CardSpec.metaSize,
                 color = colors.onSurfaceVariant
             )
         }
@@ -884,7 +955,8 @@ private fun SectionHeader(
     title: String,
     count: Int,
     trailing: String?,
-    dim: Boolean = false
+    dim: Boolean = false,
+    onTrailingClick: (() -> Unit)? = null
 ) {
     val colors = MaterialTheme.colorScheme
     Row(
@@ -901,7 +973,19 @@ private fun SectionHeader(
         )
         if (trailing != null) {
             Spacer(Modifier.weight(1f))
-            Text(text = trailing, fontSize = 11.sp, color = colors.onSurfaceVariant)
+            Text(
+                text = trailing,
+                fontSize = CardSpec.metaSize,
+                color = if (onTrailingClick != null) colors.primary else colors.onSurfaceVariant,
+                modifier = if (onTrailingClick != null) {
+                    Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onTrailingClick)
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                } else {
+                    Modifier
+                }
+            )
         }
     }
 }
@@ -942,32 +1026,39 @@ private fun FilterText(text: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun HintCard(title: String, body: String, onClick: (() -> Unit)? = null) =
-    EmptyState(title = title, body = body, action = null, onClick = onClick)
+private fun HintCard(
+    title: String,
+    body: String,
+    onClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) = EmptyState(title = title, body = body, action = null, onClick = onClick, modifier = modifier)
 
 @Composable
-private fun EmptyState(title: String, body: String, action: Pair<String, () -> Unit>?, onClick: (() -> Unit)? = null) {
+private fun EmptyState(
+    title: String,
+    body: String,
+    action: Pair<String, () -> Unit>?,
+    onClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            // 外留白必须和其它卡片一致：早先这里少了一层 pagePadding，
-            // 于是「通知」页签的空态卡贴着屏幕边，和「作业」页签那张宽度不同（用户一眼就看出大小不一）
-            .padding(LocalUiMetrics.current.pagePadding)
             .styleCard()
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(16.dp)
+            .cardPadding()
     ) {
         Text(
             text = title,
-            fontSize = 14.sp,
+            fontSize = CardSpec.titleSize,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface
         )
         Spacer(Modifier.height(4.dp))
         Text(
             text = body,
-            fontSize = 12.sp,
-            lineHeight = 17.sp,
+            fontSize = CardSpec.bodySize,
+            lineHeight = 20.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }

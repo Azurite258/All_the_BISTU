@@ -40,6 +40,7 @@ import com.bistu.allthebistu.data.auth.TestAccount
 import com.bistu.allthebistu.data.prefs.AppFontScale
 import com.bistu.allthebistu.data.prefs.AppIconManager
 import com.bistu.allthebistu.data.prefs.CustomIconStore
+import com.bistu.allthebistu.data.prefs.IgnoredWorksStore
 import com.bistu.allthebistu.data.prefs.LauncherShortcut
 import com.bistu.allthebistu.data.prefs.AppSettings
 import com.bistu.allthebistu.data.ai.PlanDraft
@@ -236,6 +237,12 @@ private fun AppRoot(
     var chaoxingProgress by remember { mutableStateOf("") }
     var chaoxingReport by remember {
         mutableStateOf(if (AuthHolder.isTestSession) TestAccount.chaoxingReport() else null)
+    }
+    // 用户长按「忽略」掉的作业键。只影响展示：同步、缓存、提醒用的仍是完整数据，
+    // 所以恢复（或换账号）时不需要重新同步一遍 20 门课
+    var ignoredWorkKeys by remember { mutableStateOf(IgnoredWorksStore.keys(context)) }
+    val chaoxingVisible = remember(chaoxingReport, ignoredWorkKeys) {
+        chaoxingReport?.withoutIgnored(ignoredWorkKeys)
     }
     // 作业/考试/通知清单二级页；worksInitialTab 决定进去落在哪个页签
     var showWorks by rememberSaveable { mutableStateOf(false) }
@@ -644,7 +651,7 @@ private fun AppRoot(
                     chaoxingLoggedIn = chaoxingLoggedIn,
                     chaoxingSyncing = chaoxingSyncing,
                     chaoxingProgress = chaoxingProgress,
-                    chaoxingReport = chaoxingReport
+                    chaoxingReport = chaoxingVisible
                 )
 
                 MainTab.LIFE -> LifeScreen()
@@ -791,7 +798,7 @@ private fun AppRoot(
         // ── 作业 / 考试清单（全屏，盖住学习页）──
         if (showWorks) {
             ChaoxingWorksScreen(
-                report = chaoxingReport,
+                report = chaoxingVisible,
                 loggedIn = chaoxingLoggedIn,
                 syncing = chaoxingSyncing,
                 syncProgress = chaoxingProgress,
@@ -818,6 +825,18 @@ private fun AppRoot(
                     val url = ChaoxingWebActivity.normalizeUrl(exam.url)
                     if (url == null) toast(context, "这场考试没有入口链接（接口里没给）")
                     else ChaoxingWebActivity.start(context, url, exam.title)
+                },
+                ignoredCount = ignoredWorkKeys.size,
+                onIgnoreWork = { work ->
+                    val next = ignoredWorkKeys + work.ignoreKey
+                    ignoredWorkKeys = next
+                    IgnoredWorksStore.save(context, next)
+                    toast(context, "已忽略这条作业，可在筛选行右侧恢复")
+                },
+                onRestoreIgnored = {
+                    ignoredWorkKeys = emptySet()
+                    IgnoredWorksStore.clear(context)
+                    toast(context, "已恢复全部忽略的作业")
                 },
                 onOpenNotice = { notice ->
                     val url = ChaoxingWebActivity.normalizeUrl(notice.url)
