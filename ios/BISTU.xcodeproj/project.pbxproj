@@ -1,0 +1,326 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		9AD456B2154321AB0000000E /* AcademicRooms.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9AD456B2154321AB0000000D; };
+		BC5310E9142200A000000005 = {isa = PBXBuildFile; fileRef = BC5310E9142200A000000001; };
+		BC5310E9142200A000000006 = {isa = PBXBuildFile; fileRef = BC5310E9142200A000000001; };
+		BC5310E9142200A000000007 = {isa = PBXBuildFile; fileRef = BC5310E9142200A000000002; };
+		BC5310E9142200A000000008 = {isa = PBXBuildFile; fileRef = BC5310E9142200A000000004; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		9AD456B2154321AB00000003 /* LearningAssignments.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9AD456B2154321AB00000004 /* LearningAssignments.swift */; };
+		9AD456B2154321AB00000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 9AD456B2154321AB00000002 /* Assets.xcassets */; };
+		000000000000000000000008 /* BistuApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000001 /* BistuApp.swift */; };
+		000000000000000000000009 /* Schedule.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000002 /* Schedule.swift */; };
+		00000000000000000000000C /* Courses.json in Resources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000003 /* Courses.json */; };
+		0C8CD462F0FD4CD3BE43377E /* NoticePage.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD5E643511274A10B23AB8EE /* NoticePage.swift */; };
+		27FD247EB5AE41088B3A84E3 /* LibraryScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 757E8FCE451C42EEB0D67DEC /* LibraryScreen.swift */; };
+		6E86BC4F0F214BD497FE7D06 /* ChaoxingNotices.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3D7AF4BE0BB47B9A71100FE /* ChaoxingNotices.swift */; };
+		7BACF42CF9B140659F9FE6E8 /* CardData.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9E1AF6842E14E5BA57ECC54 /* CardData.swift */; };
+		896CE3F5EA0643A8BC3840BD /* AcademicExamScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = B09B79A0EBE245898CC8C0D2 /* AcademicExamScreen.swift */; };
+		A670F6AA085C4FF5BE60B4CC /* Agenda.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACB497040E174419A9A8EE60 /* Agenda.swift */; };
+		D48B71964B87467D87F01533 /* AcademicExam.swift in Sources */ = {isa = PBXBuildFile; fileRef = 711FFB8C221C4C2EB374C64D /* AcademicExam.swift */; };
+		D7B2B4DF2AE54BC5A2F60162 /* LifeScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5A5CE814D574F12B4B29B96 /* LifeScreen.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		9AD456B2154321AB0000000D /* AcademicRooms.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AcademicRooms.swift; sourceTree = "<group>"; };
+		BC5310E9142200A000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CourseActivityAttributes.swift; sourceTree = "<group>"; };
+		BC5310E9142200A000000002 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CourseActivityWidget.swift; sourceTree = "<group>"; };
+		BC5310E9142200A000000003 = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		BC5310E9142200A000000004 = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; path = CourseActivity.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		9AD456B2154321AB00000004 /* LearningAssignments.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LearningAssignments.swift; sourceTree = "<group>"; };
+		9AD456B2154321AB00000002 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		000000000000000000000001 /* BistuApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BistuApp.swift; sourceTree = "<group>"; };
+		000000000000000000000002 /* Schedule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Schedule.swift; sourceTree = "<group>"; };
+		000000000000000000000003 /* Courses.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = Courses.json; sourceTree = "<group>"; };
+		000000000000000000000004 /* BISTU.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; path = BISTU.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		711FFB8C221C4C2EB374C64D /* AcademicExam.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AcademicExam.swift; sourceTree = "<group>"; };
+		757E8FCE451C42EEB0D67DEC /* LibraryScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryScreen.swift; sourceTree = "<group>"; };
+		A5A5CE814D574F12B4B29B96 /* LifeScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LifeScreen.swift; sourceTree = "<group>"; };
+		ACB497040E174419A9A8EE60 /* Agenda.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Agenda.swift; sourceTree = "<group>"; };
+		B09B79A0EBE245898CC8C0D2 /* AcademicExamScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AcademicExamScreen.swift; sourceTree = "<group>"; };
+		C9E1AF6842E14E5BA57ECC54 /* CardData.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CardData.swift; sourceTree = "<group>"; };
+		CD5E643511274A10B23AB8EE /* NoticePage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoticePage.swift; sourceTree = "<group>"; };
+		E3D7AF4BE0BB47B9A71100FE /* ChaoxingNotices.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChaoxingNotices.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		00000000000000000000000B /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		BC5310E9142200A000000009 = {isa = PBXGroup; children = (BC5310E9142200A000000001, BC5310E9142200A000000002, BC5310E9142200A000000003, ); path = CourseActivity; sourceTree = "<group>"; };
+		000000000000000000000005 /* BISTU */ = {
+			isa = PBXGroup;
+			children = (
+				000000000000000000000001 /* BistuApp.swift */,
+				000000000000000000000002 /* Schedule.swift */,
+				000000000000000000000003 /* Courses.json */,
+				9AD456B2154321AB00000002 /* Assets.xcassets */,
+				ACB497040E174419A9A8EE60 /* Agenda.swift */,
+				757E8FCE451C42EEB0D67DEC /* LibraryScreen.swift */,
+				C9E1AF6842E14E5BA57ECC54 /* CardData.swift */,
+				A5A5CE814D574F12B4B29B96 /* LifeScreen.swift */,
+				CD5E643511274A10B23AB8EE /* NoticePage.swift */,
+				E3D7AF4BE0BB47B9A71100FE /* ChaoxingNotices.swift */,
+				9AD456B2154321AB00000004 /* LearningAssignments.swift */,
+				711FFB8C221C4C2EB374C64D /* AcademicExam.swift */,
+				B09B79A0EBE245898CC8C0D2 /* AcademicExamScreen.swift */,
+				9AD456B2154321AB0000000D /* AcademicRooms.swift */,
+			);
+			path = BISTU;
+			sourceTree = "<group>";
+		};
+		000000000000000000000006 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				000000000000000000000004 /* BISTU.app */,
+				BC5310E9142200A000000004,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		000000000000000000000007 = {
+			isa = PBXGroup;
+			children = (
+				000000000000000000000005 /* BISTU */,
+				000000000000000000000006 /* Products */,
+				BC5310E9142200A000000009,
+			);
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		BC5310E9142200A00000000E = {isa = PBXNativeTarget; buildConfigurationList = BC5310E9142200A000000011; buildPhases = (BC5310E9142200A00000000A, ); buildRules = (); dependencies = (); name = CourseActivity; productName = CourseActivity; productReference = BC5310E9142200A000000004; productType = "com.apple.product-type.app-extension"; };
+		000000000000000000000011 /* BISTU */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 000000000000000000000010 /* Build configuration list for PBXNativeTarget "BISTU" */;
+			buildPhases = (
+				00000000000000000000000A /* Sources */,
+				00000000000000000000000B /* Frameworks */,
+				00000000000000000000000D /* Resources */,
+				BC5310E9142200A00000000B,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				BC5310E9142200A00000000D,
+			);
+			name = BISTU;
+			productName = BISTU;
+			productReference = 000000000000000000000004 /* BISTU.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXTargetDependency section */
+		BC5310E9142200A00000000D = {isa = PBXTargetDependency; target = BC5310E9142200A00000000E; targetProxy = BC5310E9142200A00000000C; };
+/* End PBXTargetDependency section */
+
+/* Begin PBXContainerItemProxy section */
+		BC5310E9142200A00000000C = {isa = PBXContainerItemProxy; containerPortal = 000000000000000000000015; proxyType = 1; remoteGlobalIDString = BC5310E9142200A00000000E; remoteInfo = CourseActivity; };
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		BC5310E9142200A00000000B = {isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = ""; dstSubfolderSpec = 13; files = (BC5310E9142200A000000008, ); name = "Embed App Extensions"; runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXProject section */
+		000000000000000000000015 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+			};
+			buildConfigurationList = 000000000000000000000014 /* Build configuration list for PBXProject "BISTU" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = "zh-Hans";
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				"zh-Hans",
+				Base,
+			);
+			mainGroup = 000000000000000000000007;
+			productRefGroup = 000000000000000000000006 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				000000000000000000000011 /* BISTU */,
+				BC5310E9142200A00000000E,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		00000000000000000000000D /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				00000000000000000000000C /* Courses.json in Resources */,
+				9AD456B2154321AB00000001 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		BC5310E9142200A00000000A = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (BC5310E9142200A000000006, BC5310E9142200A000000007, ); runOnlyForDeploymentPostprocessing = 0; };
+		00000000000000000000000A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				000000000000000000000008 /* BistuApp.swift in Sources */,
+				BC5310E9142200A000000005,
+				000000000000000000000009 /* Schedule.swift in Sources */,
+				A670F6AA085C4FF5BE60B4CC /* Agenda.swift in Sources */,
+				27FD247EB5AE41088B3A84E3 /* LibraryScreen.swift in Sources */,
+				7BACF42CF9B140659F9FE6E8 /* CardData.swift in Sources */,
+				D7B2B4DF2AE54BC5A2F60162 /* LifeScreen.swift in Sources */,
+				0C8CD462F0FD4CD3BE43377E /* NoticePage.swift in Sources */,
+				6E86BC4F0F214BD497FE7D06 /* ChaoxingNotices.swift in Sources */,
+				9AD456B2154321AB00000003 /* LearningAssignments.swift in Sources */,
+				D48B71964B87467D87F01533 /* AcademicExam.swift in Sources */,
+				896CE3F5EA0643A8BC3840BD /* AcademicExamScreen.swift in Sources */,
+				9AD456B2154321AB0000000E /* AcademicRooms.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		BC5310E9142200A000000010 = {
+            isa = XCBuildConfiguration;
+            buildSettings = {
+                APPLICATION_EXTENSION_API_ONLY = YES;
+                CODE_SIGN_STYLE = Automatic;
+                CURRENT_PROJECT_VERSION = 3;
+
+                GENERATE_INFOPLIST_FILE = YES;
+                INFOPLIST_FILE = CourseActivity/Info.plist;
+                IPHONEOS_DEPLOYMENT_TARGET = 16.2;
+                MARKETING_VERSION = 0.1;
+                PRODUCT_BUNDLE_IDENTIFIER = com.bistu.allthebistu.ios.CourseActivity;
+                PRODUCT_NAME = "$(TARGET_NAME)";
+                SKIP_INSTALL = YES;
+                TARGETED_DEVICE_FAMILY = "1,2";
+            };
+            name = Release;
+        };
+		BC5310E9142200A00000000F = {
+            isa = XCBuildConfiguration;
+            buildSettings = {
+                APPLICATION_EXTENSION_API_ONLY = YES;
+                CODE_SIGN_STYLE = Automatic;
+                CURRENT_PROJECT_VERSION = 3;
+
+                GENERATE_INFOPLIST_FILE = YES;
+                INFOPLIST_FILE = CourseActivity/Info.plist;
+                IPHONEOS_DEPLOYMENT_TARGET = 16.2;
+                MARKETING_VERSION = 0.1;
+                PRODUCT_BUNDLE_IDENTIFIER = com.bistu.allthebistu.ios.CourseActivity;
+                PRODUCT_NAME = "$(TARGET_NAME)";
+                SKIP_INSTALL = YES;
+                TARGETED_DEVICE_FAMILY = "1,2";
+            };
+            name = Debug;
+        };
+		00000000000000000000000E /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = AppIconViolet;
+				CURRENT_PROJECT_VERSION = 3;
+				INFOPLIST_KEY_NSSupportsLiveActivities = YES;
+				INFOPLIST_FILE = BISTU/AppInfo.plist;
+
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "All the BISTU";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.bistu.allthebistu.ios;
+				PRODUCT_NAME = BISTU;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		00000000000000000000000F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = AppIconViolet;
+				CURRENT_PROJECT_VERSION = 3;
+				INFOPLIST_KEY_NSSupportsLiveActivities = YES;
+				INFOPLIST_FILE = BISTU/AppInfo.plist;
+
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "All the BISTU";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.bistu.allthebistu.ios;
+				PRODUCT_NAME = BISTU;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		000000000000000000000012 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		000000000000000000000013 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		BC5310E9142200A000000011 = {isa = XCConfigurationList; buildConfigurations = (BC5310E9142200A00000000F, BC5310E9142200A000000010, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		000000000000000000000010 /* Build configuration list for PBXNativeTarget "BISTU" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				00000000000000000000000E /* Debug */,
+				00000000000000000000000F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		000000000000000000000014 /* Build configuration list for PBXProject "BISTU" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				000000000000000000000012 /* Debug */,
+				000000000000000000000013 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 000000000000000000000015 /* Project object */;
+}
