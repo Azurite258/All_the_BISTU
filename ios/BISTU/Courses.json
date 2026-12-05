@@ -1,0 +1,72 @@
+[
+  {
+    "courseName": "示例数学",
+    "placeName": "示例教室 01",
+    "dayOfWeek": 1,
+    "beginSection": 1,
+    "endSection": 2,
+    "week": "111111111111111111",
+    "beginTime": "08:00",
+    "endTime": "09:35"
+  },
+  {
+    "courseName": "示例英语",
+    "placeName": "示例教室 02",
+    "dayOfWeek": 2,
+    "beginSection": 3,
+    "endSection": 4,
+    "week": "111111111111111111",
+    "beginTime": "09:50",
+    "endTime": "11:25"
+  },
+  {
+    "courseName": "示例计算机基础",
+    "placeName": "示例教室 03",
+    "dayOfWeek": 3,
+    "beginSection": 6,
+    "endSection": 7,
+    "week": "111111111111111111",
+    "beginTime": "13:30",
+    "endTime": "15:05"
+  },
+  {
+    "courseName": "示例通识",
+    "placeName": "示例教室 04",
+    "dayOfWeek": 4,
+    "beginSection": 1,
+    "endSection": 2,
+    "week": "111111111111111111",
+    "beginTime": "08:00",
+    "endTime": "09:35"
+  },
+  {
+    "courseName": "示例实验课",
+    "placeName": "示例教室 05",
+    "dayOfWeek": 5,
+    "beginSection": 8,
+    "endSection": 9,
+    "week": "111111111111111111",
+    "beginTime": "15:20",
+    "endTime": "16:55"
+  },
+  {
+    "courseName": "示例体育",
+    "placeName": "示例教室 06",
+    "dayOfWeek": 6,
+    "beginSection": 3,
+    "endSection": 4,
+    "week": "111111111111111111",
+    "beginTime": "09:50",
+    "endTime": "11:25"
+  },
+  {
+    "courseName": "示例研讨课",
+    "placeName": "示例教室 07",
+    "dayOfWeek": 7,
+    "beginSection": 6,
+    "endSection": 7,
+    "week": "111111111111111111",
+    "beginTime": "13:30",
+    "endTime": "15:05"
+  }
+]
