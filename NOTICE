@@ -1,0 +1,36 @@
+All the BISTU
+Copyright 2026 Azurite (Azurite258)
+
+This product is licensed under the Apache License, Version 2.0.
+See the LICENSE file for the full text.
+
+--------------------------------------------------------------------------------
+第三方组件
+
+本项目的二进制产物中包含以下开源组件，各自遵循其原有许可证：
+
+  AndroidX / Jetpack Compose / Material 3 / Room / DataStore / WorkManager / WebKit
+      Apache License 2.0 — https://developer.android.com/jetpack
+
+  OkHttp / Okio
+      Apache License 2.0 — https://square.github.io/okhttp/
+
+  Kotlin / kotlinx.coroutines / kotlinx.serialization
+      Apache License 2.0 — https://kotlinlang.org/
+
+  Tencent Kona Crypto (SM2 / SM3 / SM4)
+      Apache License 2.0 — https://github.com/Tencent/TencentKonaSMSuite
+
+  jsoup（超星页面解析）
+      MIT License — https://jsoup.org/
+
+  JUnit 4（仅单元测试，不进入发布包）
+      Eclipse Public License 1.0 — https://junit.org/junit4/
+
+--------------------------------------------------------------------------------
+免责声明
+
+本项目是个人学习作品，与北京信息科技大学官方无关，不代表学校立场，
+也未获学校授权或认可。学校各系统的接口均无公开文档，均为抓包与页面反推实现，
+随时可能失效。请仅用于查询本人的数据，不要用于爬取他人数据、自动刷课、
+代写代考或其他违反校规校纪的行为。
