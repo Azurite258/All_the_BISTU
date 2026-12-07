@@ -634,13 +634,46 @@ class BistuAuth(private val logger: (String) -> Unit = { AppLog.d(TAG, it) }) {
 
             // 落在教务才需要探活；其余落点探活结果没意义
             val probeOk = if (finalHost == JWXT_HOST) probeJwxt() else false
-            val result = resolveCasLanding(finalHost, probeOk)
+            var result = resolveCasLanding(finalHost, probeOk)
+
+            // 「落在 SSO 域」有两种完全不同的含义，必须再探一次才能分清：
+            //   ① 真的没票（TGC 过期）→ 该清登录态、请用户重登；
+            //   ② **SSO 自己坏了/在维护**（2026-12-07 实测：/api/reset/rules 返回 500）
+            //      → 我们也落回 sso 域，但账号和会话都没问题，绝不能让用户重登、
+            //        更不能顺手把课表缓存清掉（用户明确要求过：服务端出问题就显示缓存）。
+            // 判据用登录页加载时本来就会打的第一个请求：公钥接口能正常返回就说明 SSO 是好的。
+            if (result == CasResult.NoTicket) {
+                val healthy = ssoLooksHealthy()
+                if (!healthy) {
+                    logger("casLogin: 落在 SSO 域但公钥接口异常 → 判为 Unreachable（不清登录态）")
+                }
+                result = decideCasResult(finalHost, probeOk, healthy)
+            }
             logger(
                 "casLogin: 落点=$finalHost, 探活=$probeOk → $result, " +
                         "Cookie 数=${cookieStore.size}"
             )
             result
         }
+
+    /**
+     * SSO 自身是否可用：拿公钥接口当探针。
+     *
+     * 选它是因为**登录页一加载就会打这个接口**（前端 `getPublicKey()`），
+     * 它挂了就等于登录页是坏的。只读 GET，不改任何本地状态。
+     *
+     * 探针本身失败（连不上）返回 false —— 这种情况更不该清登录态。
+     */
+    private suspend fun ssoLooksHealthy(): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            client.newCall(
+                Request.Builder().url("$SSO_BASE/api/reset/rules").get().build()
+            ).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                resp.isSuccessful && body.contains("\"publicKey\"")
+            }
+        }.getOrDefault(false)
+    }
 
     /** 只要「换到票且教务认账」这一个结论，见 [casLoginDetailed] */
     suspend fun casLogin(casLoginUrl: String = JWXT_CAS_LOGIN): Boolean =
@@ -1009,6 +1042,25 @@ internal fun resolveCasLanding(finalHost: String, probeOk: Boolean): CasResult =
     finalHost == BistuAuth.JWXT_HOST -> if (probeOk) CasResult.Ok else CasResult.Unreachable
     finalHost.endsWith("sso.bistu.edu.cn") -> CasResult.NoTicket
     else -> CasResult.Unreachable
+}
+
+/**
+ * 落点 + SSO 健康 一起决定的最终结论。
+ *
+ * 单独一个函数是为了能测：`ssoHealthy` 由网络探针给，判定逻辑本身是纯的。
+ *
+ * 规则只有一条：**落在 SSO 域不等于「票过期」**。
+ * 只有 SSO 自身正常时，「回到登录页」才说明真的没票；
+ * SSO 自己 500 / 维护时，我们同样会落回 sso 域，但那是学校的问题，
+ * 必须按 Unreachable 处理 —— 既不清登录态，也不丢课表缓存。
+ */
+internal fun decideCasResult(
+    finalHost: String,
+    probeOk: Boolean,
+    ssoHealthy: Boolean
+): CasResult {
+    val base = resolveCasLanding(finalHost, probeOk)
+    return if (base == CasResult.NoTicket && !ssoHealthy) CasResult.Unreachable else base
 }
 
 /**

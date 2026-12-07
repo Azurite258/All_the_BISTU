@@ -705,12 +705,16 @@ class ScheduleViewModel(app: Application) : AndroidViewModel(app) {
         //    以前这里只清了 Cookie，头像 / 昵称 / 学业报告 / 课表缓存全留在磁盘上，
         //    于是界面变成「已经退出登录，头像还是本人的照片」——看起来像没退干净。
         //    手动点「退出登录」走 UserDataCleaner 是干净的，自动过期这条路径漏了。
-        runCatching { UserDataCleaner(getApplication()).wipeAll() }
-            .onSuccess { AppLog.d(TAG, "会话过期：已清理 ${it.joinToString("、")}") }
+        //    ⚠️ 但**课表缓存要留**：自动过期不是用户主动退出，账号还是他本人的。
+        //    清掉的话，重登之前连自己哪天有课都看不到 —— 和「断网也显示缓存」的约定正好相反。
+        runCatching { UserDataCleaner(getApplication()).wipeAll(keepSchedule = true) }
+            .onSuccess { AppLog.d(TAG, "会话过期：已清理 ${it.joinToString("、")}（保留课表）") }
             .onFailure { AppLog.w(TAG, "会话过期：清理个人数据失败 ${it.message}") }
 
-        // ③ 明确告诉用户「为什么掉线」，而不是静默变成未登录
-        publish(null)
+        // ③ 把课表缓存原样亮出来，再告诉用户「为什么掉线」——
+        //    而不是静默变成一张空课表
+        val cached = runCatching { repository.loadCached() }.getOrNull()
+        publish(cached)
         _uiState.update {
             it.copy(
                 isLoggedIn = false,
@@ -720,7 +724,11 @@ class ScheduleViewModel(app: Application) : AndroidViewModel(app) {
                 examError = null,
                 examLoading = false,
                 examFetchedAt = 0L,
-                autoLoginHint = "登录已过期，请重新登录",
+                autoLoginHint = if (cached?.data != null) {
+                    "登录已过期，当前显示的是上次同步的课表"
+                } else {
+                    "登录已过期，请重新登录"
+                },
                 showLoginPrompt = true,
                 isLoading = false,
                 isRefreshing = false

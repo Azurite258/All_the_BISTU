@@ -87,9 +87,14 @@ class UserDataCleaner(private val context: Context) {
     /**
      * 执行清除。
      *
+     * @param keepSchedule 保留课表缓存（含由它派生的课程提醒）。
+     *   只给「**会话自动过期**」这条路径用：那不是用户主动退出，账号还是他本人的，
+     *   把课表删掉会让他重登之前连自己的课都看不到 —— 而断网时我们本来就会显示缓存，
+     *   服务端故障时反而清空，是自相矛盾的。
+     *   手动点「退出登录」仍然全清（那种场景可能是换人用这台设备）。
      * @return 实际清除成功的项目名，用于界面提示
      */
-    suspend fun wipeAll(): List<String> = withContext(Dispatchers.IO) {
+    suspend fun wipeAll(keepSchedule: Boolean = false): List<String> = withContext(Dispatchers.IO) {
         val done = mutableListOf<String>()
 
         // ① 登录凭据：Cookie + 记住的学号
@@ -98,9 +103,12 @@ class UserDataCleaner(private val context: Context) {
             .onFailure { AppLog.w(TAG, "清除登录状态失败: ${it.message}") }
 
         // ② 课表缓存（顺带清掉学期元信息里的姓名 / 学号 / 专业 / 班级）
-        runCatching { repository.clearCache() }
-            .onSuccess { done += "课表缓存" }
-            .onFailure { AppLog.w(TAG, "清除课表缓存失败: ${it.message}") }
+        //    自动过期时跳过：这条路径要留着课表给人看（见 keepSchedule 的说明）
+        if (!keepSchedule) {
+            runCatching { repository.clearCache() }
+                .onSuccess { done += "课表缓存" }
+                .onFailure { AppLog.w(TAG, "清除课表缓存失败: ${it.message}") }
+        }
 
         // ②' 学业报告（含要求/已修学分，属于个人学籍数据）
         runCatching { com.bistu.allthebistu.data.StudyReportStore(context).clear() }
@@ -148,12 +156,15 @@ class UserDataCleaner(private val context: Context) {
         // 课表本身就是个人数据（什么时候在哪上课 = 行踪），所以退出登录时
         // 不仅要撤销闹钟，系统日历里那份也要一起清掉，否则日历里还留着
         // 一份「已退出账号的课表」。开关本身属于设备偏好，保留不动。
-        runCatching {
-            CourseReminderScheduler.cancelAll(context)
-            CourseCalendarSync.clear(context)
+        // 提醒是从课表派生的：课表留着，提醒也留着，否则「看得见课但没有提醒」更怪
+        if (!keepSchedule) {
+            runCatching {
+                CourseReminderScheduler.cancelAll(context)
+                CourseCalendarSync.clear(context)
+            }
+                .onSuccess { done += "课程提醒" }
+                .onFailure { AppLog.w(TAG, "清除课程提醒失败: ${it.message}") }
         }
-            .onSuccess { done += "课程提醒" }
-            .onFailure { AppLog.w(TAG, "清除课程提醒失败: ${it.message}") }
 
         // ③ 应用缓存目录：头像、临时图片、网络缓存等
         runCatching { wipeCacheDirs() }
