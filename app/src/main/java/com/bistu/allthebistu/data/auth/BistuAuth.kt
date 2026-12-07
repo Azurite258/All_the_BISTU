@@ -68,6 +68,19 @@ class BistuAuth(private val logger: (String) -> Unit = { AppLog.d(TAG, it) }) {
         /** 600901：没找到 TGC（SSO 侧无登录态） */
         const val CODE_NO_TGC = 600901
 
+        /**
+         * 50301：学校 SSO 服务端自己出错了（本机侧没问题）。
+         *
+         * 实测样例：`/api/reset/rules` 返回
+         * `{"code":500,"msg":"...RedisUtil.get(String) is null"...}`，
+         * 换任何 service、带不带浏览器头、跟不跟 302 都一样 —— 说明是学校侧故障，
+         * 和账号、密码、VPN、校园网都无关。
+         *
+         * 必须和 180040 分开：180040 会触发重建会话重试，还会让界面提示
+         * 「检查上网认证 / 关 VPN」，在服务端故障时这些建议全是误导。
+         */
+        const val CODE_SSO_UNAVAILABLE = 50301
+
         /** 建立会话（拿 flowKey）的最大尝试次数 */
         private const val FLOWKEY_MAX_ATTEMPTS = 3
 
@@ -343,7 +356,13 @@ class BistuAuth(private val logger: (String) -> Unit = { AppLog.d(TAG, it) }) {
         logger("getPublicKey: rules 响应 = ${body.take(300)}")
 
         val json = JSONObject(body)
-        if (json.optInt("code") != 200) {
+        val serverCode = json.optInt("code")
+        if (serverCode != 200) {
+            val msg = json.optString("msg")
+            // 服务端 500 / 它自己的空指针（RedisUtil.get 返回 null）→ 学校侧故障
+            if (serverCode >= 500 || msg.contains("RedisUtil") || msg.contains("Cannot invoke")) {
+                throw SsoUnavailableException(body)
+            }
             throw AuthException("获取公钥失败: $body")
         }
 
@@ -712,6 +731,15 @@ class BistuAuth(private val logger: (String) -> Unit = { AppLog.d(TAG, it) }) {
         // ① 拿公钥（内部会先确保 SSO 会话已建立、flowKey 可用）
         val publicKey = try {
             getPublicKey()
+        } catch (e: SsoUnavailableException) {
+            // 学校那边挂了：原样带上人话，不再按 180040 去重试（重试只会再等一轮）
+            logger("=== fullLogin 中断(SSO 服务端异常): ${e.detail.take(300)} ===")
+            return LoginResult(
+                code = CODE_SSO_UNAVAILABLE,
+                message = e.message ?: "学校登录服务暂时异常",
+                rawJson = JSONObject(),
+                local = true
+            )
         } catch (e: AuthException) {
             logger("=== fullLogin 中断: ${e.message} ===")
             return LoginResult(
@@ -897,11 +925,25 @@ data class LoginResult(
                             "其他人的账号正常，说明该账号在统一身份认证侧本身异常，请先在浏览器里登录确认。"
                 }
             BistuAuth.CODE_NO_TGC -> "登录状态已失效，请在浏览器里确认账号正常后重试"
+            // message 本身就是那句人话（见 SsoUnavailableException），不再二次包装
+            BistuAuth.CODE_SSO_UNAVAILABLE -> message.ifBlank { "学校登录服务暂时异常，请稍后再试" }
             else -> message.ifBlank { "登录失败（code=$code）" }
         }
 }
 
-class AuthException(message: String) : Exception(message)
+open class AuthException(message: String) : Exception(message)
+
+/**
+ * 学校 SSO 服务端故障（不是本机问题）。
+ *
+ * 带上原始报文 [detail]，只写进日志；给用户看的只有 [message] 里那句人话。
+ */
+class SsoUnavailableException(val detail: String) : AuthException(
+    "学校的统一身份认证服务暂时异常（服务端返回 500）。\n" +
+            "这不是学号、密码或网络的问题，App 这边能做的都做了。\n" +
+            "可以稍等几分钟再试；想确认的话，用浏览器打开 sso.bistu.edu.cn，" +
+            "如果网页版同样登不进去，那就是学校那边还没修好。"
+)
 
 /**
  * 服务端「账号被临时锁定」的文案特征。

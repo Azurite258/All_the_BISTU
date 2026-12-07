@@ -492,13 +492,22 @@ fun NativeLoginScreen(
                             // 密码不能 trim —— 有的密码本身就以空格开头/结尾，
                             // 一 trim 就变成「密码错误」，而用户看不出问题在哪
                             val result = auth.fullLogin(username.trim(), password)
-                            addLog("登录返回: code=${result.code} ${result.message}")
+                            // 只取第一行：完整说明紧接着会在 ❌ 那行和弹窗里各出现一次，
+                            // 三处都贴全文只会把日志刷满
                             addLog(
-                                "会话状态: flowKey " +
-                                        auth.getFlowKey().let {
-                                            if (it.isBlank()) "缺失" else "${it.length} 字符"
-                                        }
+                                "登录返回: code=${result.code} " +
+                                        result.message.lineSequence().first().take(40)
                             )
+                            // 只在「会话没建立」这一种失败下才值得看 flowKey。
+                            // 服务端 500 时 flowKey 照样是几十个字符，打出来只会让人以为会话有问题
+                            if (result.code == BistuAuth.CODE_FLOWKEY_MISSING) {
+                                addLog(
+                                    "会话状态: flowKey " +
+                                            auth.getFlowKey().let {
+                                                if (it.isBlank()) "缺失" else "${it.length} 字符"
+                                            }
+                                )
+                            }
 
                             if (result.isSuccess) {
                                 addLog("✅ 统一身份认证登录成功！")
@@ -534,11 +543,17 @@ fun NativeLoginScreen(
                                 success = true
                             } else {
                                 addLog("❌ ${result.friendlyMessage}")
-                                if (result.isSessionIssue) {
-                                    addLog("提示: 若连校园网，请先在浏览器完成上网认证；关闭 VPN/代理后再试")
+                                when {
+                                    // 学校那边挂了：网络类建议全是误导，直接说清楚
+                                    result.code == BistuAuth.CODE_SSO_UNAVAILABLE ->
+                                        addLog("提示: 这不是你的账号被限制，也和校园网/VPN 无关；过几分钟再试即可")
+                                    result.isSessionIssue ->
+                                        addLog("提示: 若连校园网，请先在浏览器完成上网认证；关闭 VPN/代理后再试")
                                 }
-                                // 任何一次失败都强制停手 10 秒，并弹窗说清该核对什么
-                                cooldown = LOGIN_COOLDOWN_SECONDS
+                                // 任何一次失败都强制停手 10 秒，并弹窗说清该核对什么；
+                                // 但学校服务端故障时凭证压根没发出去，没必要罚等
+                                cooldown = if (result.code == BistuAuth.CODE_SSO_UNAVAILABLE) 0
+                                else LOGIN_COOLDOWN_SECONDS
                                 failDialog = if (result.isLocked) {
                                     addLog("⚠️ 账号可能已被学校侧临时锁定，先别重试")
                                     LoginFailDialog(
@@ -667,6 +682,12 @@ private data class LoginFailDialog(val title: String, val body: String)
  */
 private fun failHint(result: LoginResult): String = buildString {
     appendLine(result.friendlyMessage)
+    if (result.code == BistuAuth.CODE_SSO_UNAVAILABLE) {
+        // 学校侧 500：密码根本没发出去，让他去核对学号密码、警告「输错会被锁」全是误导
+        appendLine()
+        append("这种情况重试也不会变好，等学校修好即可；本机不用做任何设置改动。")
+        return@buildString
+    }
     appendLine()
     appendLine("已暂停登录 $LOGIN_COOLDOWN_SECONDS 秒，请先核对：")
     appendLine("· 学号是不是本人的（不是工号，也不是手机号）")
