@@ -23,13 +23,14 @@ import kotlin.random.Random
  * 登录后所有数据（昵称、学号、一卡通、学业报告）都是本地随机生成的，
  * 只为把界面点亮，方便在没有校园网 / 没有真实身份的时候走完整流程。
  *
- * 想关掉时只改这一处：[ENABLED] 置 false 即可，登录页会自动回落到真实 CAS。
- * 发布给普通用户前务必置 false —— 否则任何人输入 8 个 0 都能进到一页假数据。
+ * 开关在 `app/build.gradle.kts` 里：默认**开着**（日常调试要用），
+ * 发版给普通用户时加 `-PtestAccount=false` 打包即可，登录页会自动回落到真实 CAS。
+ * 以前是这里的常量，改起来容易「打包时忘了改回来」，所以挪进了 BuildConfig。
  */
 object TestAccount {
 
-    /** 总开关。置 false 后 [matches] 恒为 false，其余函数不会被调用 */
-    const val ENABLED = true
+    /** 总开关，来自 BuildConfig（见 build.gradle.kts 的 `-PtestAccount`）。置 false 后 [matches] 恒为 false */
+    val ENABLED: Boolean = com.bistu.allthebistu.BuildConfig.TEST_ACCOUNT_ENABLED
 
     const val ID = "00000000"
     const val PASSWORD = "00000000"

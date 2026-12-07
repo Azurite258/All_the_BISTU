@@ -11,6 +11,12 @@ android {
         version = release(37)
     }
 
+    // 测试账号（8 个 0）开关。
+    // 默认开着 —— 日常调试要用；发版给普通用户时加 `-PtestAccount=false` 关掉，
+    // 关掉后登录页会回落到真实 CAS，其余逻辑不变。
+    val testAccountEnabled =
+        (project.findProperty("testAccount") as String?)?.toBoolean() ?: true
+
     defaultConfig {
         applicationId = "com.bistu.allthebistu"
         minSdk = 33
@@ -19,6 +25,9 @@ android {
         versionName = "alpha-0.28"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        // 编进 BuildConfig：代码里不要再手改常量，避免"打包时忘了改回来"
+        buildConfigField("boolean", "TEST_ACCOUNT_ENABLED", testAccountEnabled.toString())
     }
 
     buildTypes {
@@ -38,6 +47,8 @@ android {
     }
     buildFeatures {
         compose = true
+        // AGP 8+ 默认不生成 BuildConfig，这里显式打开
+        buildConfig = true
     }
 }
 

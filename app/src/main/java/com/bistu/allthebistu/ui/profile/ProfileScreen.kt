@@ -148,6 +148,8 @@ fun ProfileScreen(
     var showAccountSheet by remember { mutableStateOf(false) }
     var showAbout by remember { mutableStateOf(false) }
     var showLogoutConfirm by remember { mutableStateOf(false) }
+    // 导出原始报文前先问一句：里面可能有学号、姓名、课程表
+    var showDumpConfirm by remember { mutableStateOf(false) }
     /** 外观成了二级页：一层列表里铺四组设置太挤，点进去单独改 */
     var showAppearance by remember { mutableStateOf(false) }
     /** 界面风格和外观是**平级**的两个入口，不是外观里的子项 */
@@ -270,7 +272,7 @@ fun ProfileScreen(
             ActionRow(
                 title = "接口原始报文",
                 trailing = "导出并分享",
-                onClick = { DumpExporter.share(context) }
+                onClick = { showDumpConfirm = true }
             )
         }
 
@@ -316,6 +318,33 @@ fun ProfileScreen(
 
     if (showAbout) {
         AboutDialog(onDismiss = { showAbout = false })
+    }
+
+    if (showDumpConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDumpConfirm = false },
+            title = { Text("导出接口原始报文") },
+            text = {
+                Text(
+                    "这些是教务 / 超星接口的原始响应，里面可能包含你的学号、姓名、" +
+                        "课程和考试安排。\n\n" +
+                        "只发给可信的人（比如帮你排查问题的同学或开发者）；" +
+                        "发到群里、论坛或公开仓库等于把自己的课表和身份公开。\n\n" +
+                        "不含密码，也不含登录凭证（Cookie 不会写进报文）。",
+                    fontSize = 13.sp,
+                    lineHeight = 20.sp
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showDumpConfirm = false
+                    DumpExporter.share(context)
+                }) { Text("确认导出") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDumpConfirm = false }) { Text("取消") }
+            }
+        )
     }
 
     if (showLogoutConfirm) {
