@@ -25,8 +25,13 @@ jobs:
           SDKMANAGER="${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDKMANAGER" --licenses > /dev/null
           "$SDKMANAGER" 'platforms;android-37.0' 'build-tools;36.0.0'
+      - name: Probe plugin portal
+        run: |
+          BASE=https://plugins.gradle.org/m2/org/gradle/toolchains
+          curl -sS -o /dev/null -w 'marker pom: %{http_code}\n' "$BASE/foojay-resolver-convention/org.gradle.toolchains.foojay-resolver-convention.gradle.plugin/1.0.0/org.gradle.toolchains.foojay-resolver-convention.gradle.plugin-1.0.0.pom"
+          curl -sS -o /dev/null -w 'resolver pom: %{http_code}\n' "$BASE/foojay-resolver/1.0.0/foojay-resolver-1.0.0.pom"
       - name: Run unit tests
-        run: bash ./gradlew :app:testDebugUnitTest --no-configuration-cache --no-daemon
+        run: bash ./gradlew :app:testDebugUnitTest --no-configuration-cache --no-daemon --stacktrace
       - name: Build debug APK
         run: bash ./gradlew :app:assembleDebug --no-configuration-cache --no-daemon
       - name: Upload debug APK
