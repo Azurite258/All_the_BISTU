@@ -9,17 +9,12 @@ import androidx.compose.ui.unit.sp
 /**
  * 卡片的分层手段。
  *
- * 方向稿里六套风格用的是三种不同的分层方式，混用就会「看着像但又不像」：
- *  - SHADOW：`box-shadow: var(--shadow)`，没有描边（原版 / HyperOS）
- *  - BORDER：`border: 1px solid var(--line)`，没有阴影（Linear）
- *  - TONAL：既无阴影也无描边，靠 surface 与 background 的色阶分层（Material 3）
- *  - BORDER_ON_SURFACE2：描边 + 卡片用 surface-2（极简，卡片比页面更白）
- *  - GLASS：近白描边 + 顶部内高光 + 底部弱反光（iOS 液态玻璃）
+ *  - SHADOW：靠阴影分层（原版）
+ *  - BORDER_ON_SURFACE2：描边 + 卡片用 surface-2（极简）
+ *  - GLASS：描边 + 内高光（iOS 液态玻璃）
  */
 object CardStyle {
     const val SHADOW = 0
-    const val BORDER = 1
-    const val TONAL = 2
     const val BORDER_ON_SURFACE2 = 3
     const val GLASS = 4
 }
@@ -27,17 +22,13 @@ object CardStyle {
 /**
  * 底栏选中项的形态。
  *
- * 方向稿六套各不相同，这里必须分开：
- *  - NONE：只把文字/图标染成强调色，没有底色块（HyperOS）
  *  - SOLID_ACCENT：整块强调色实底 + 白字（原版）
- *  - SOFT_ACCENT：accent-soft 淡底 + 强调色字（Linear / M3）
  *  - GREY：灰底 #EDEDED + 近黑字（极简）
  *  - GLASS_WHITE：白色半透明胶囊 + 强调色字 + 内高光（iOS）
  */
 object DockPill {
     const val NONE = 0
     const val SOLID_ACCENT = 1
-    const val SOFT_ACCENT = 2
     const val GREY = 3
     const val GLASS_WHITE = 4
 }
@@ -50,10 +41,7 @@ object DockPill {
  * | 风格 | r-card | r-inner | r-course | pad | cardpad | gap | title | dock 高 |
  * |---|---|---|---|---|---|---|---|---|
  * | 原版 | 22 | 14 | 14 | 20 | 16 | 12 | 30 | 60 |
- * | HyperOS | 22 | 18 | 12 | 20 | 16 | 12 | 29 | 60 |
- * | Linear | 22 | 7 | 6 | 18 | 13 | 9 | 24 | 60 |
  * | 极简 | 22 | 8 | 8 | 18 | 14 | 10 | 23 | 60 |
- * | M3 | 22 | 12 | 12 | 20 | 16 | 12 | 24 | 60 |
  * | iOS | 22 | 18 | 12 | 18 | 16 | 14 | 31 | 64 |
  *
  * 底栏圆角 = `--r-card`，只有 iOS 是 `999px` 胶囊 —— 这一条之前做错了（六套都当成了胶囊）。
@@ -66,7 +54,7 @@ object DockPill {
 data class UiMetrics(
     /** 卡片圆角 `--r-card` */
     val cardRadius: Dp,
-    /** 卡片内部元素圆角 `--r-inner` */
+    /** 独立元素圆角 `--r-inner`；内嵌选项用 [insetCornerRadius]。 */
     val innerRadius: Dp,
     /** 课程块圆角 `--r-course`。比卡片小一档，窄条上大圆角会变成「试管」 */
     val courseRadius: Dp,
@@ -133,9 +121,7 @@ data class UiMetrics(
 
     /** 卡片是否需要描边 */
     val usesBorder: Boolean
-        get() = cardStyle == CardStyle.BORDER ||
-                cardStyle == CardStyle.BORDER_ON_SURFACE2 ||
-                cardStyle == CardStyle.GLASS
+        get() = cardStyle == CardStyle.BORDER_ON_SURFACE2 || cardStyle == CardStyle.GLASS
 }
 
 /**
@@ -146,58 +132,12 @@ data class UiMetrics(
  */
 val LocalUiMetrics = staticCompositionLocalOf { UiStyle.metrics(UiStyle.ORIGINAL) }
 
+/** 仅用于容器内嵌的选择项，独立按钮和输入框仍用各自的圆角。 */
+internal fun insetCornerRadius(outerRadius: Dp, inset: Dp): Dp =
+    (outerRadius - inset).coerceAtLeast(0.dp)
+
 /** 六套风格的形态取值，数字逐项对应方向稿的 CSS 变量 */
 internal fun metricsOf(style: Int): UiMetrics = when (style) {
-    UiStyle.HYPEROS -> UiMetrics(
-        cardRadius = 22.dp,
-        innerRadius = 18.dp,
-        courseRadius = 12.dp,
-        pagePadding = 20.dp,
-        cardPadding = 16.dp,
-        cardGap = 12.dp,
-        titleSize = 29.sp,
-        rowHeight = 38.dp,
-        dockRadius = 22.dp,
-        dockHeight = 60.dp,
-        dockMarginH = 12.dp,
-        dockMarginBottom = 14.dp,
-        iconButtonSize = 36.dp,
-        weekNavSize = 30.dp,
-        cardElevation = 14.dp,
-        cardStyle = CardStyle.SHADOW,
-        // 方向稿里 HyperOS 的选中项只靠文字变色，没有底块；
-        // 但实际用起来「只有一个橙色图标」太素，用户明确要求补上淡橙药丸。
-        // 用 accent-soft 而不是实底，和澎湃本体的选中态一致。
-        dockPill = DockPill.SOFT_ACCENT,
-        // 澎湃 / 原版两套统一走「扁平」底栏，不再有玻璃（光效）版本：
-        // 这两套没有彩色光晕可透，玻璃体只能靠压深一档来分离，
-        // 浅色下整条底栏泛灰、压在卡片上像脏了一块，用户明确要求去掉。
-        dockGlass = false,
-        glowBackdrop = false
-    )
-
-    UiStyle.LINEAR -> UiMetrics(
-        cardRadius = 22.dp,
-        innerRadius = 7.dp,
-        courseRadius = 6.dp,
-        pagePadding = 18.dp,
-        cardPadding = 13.dp,
-        cardGap = 9.dp,
-        titleSize = 24.sp,
-        rowHeight = 38.dp,
-        dockRadius = 22.dp,
-        dockHeight = 60.dp,
-        dockMarginH = 12.dp,
-        dockMarginBottom = 14.dp,
-        iconButtonSize = 36.dp,
-        weekNavSize = 30.dp,
-        cardElevation = 0.dp,
-        cardStyle = CardStyle.BORDER,
-        dockPill = DockPill.SOFT_ACCENT,
-        dockGlass = false,
-        glowBackdrop = false
-    )
-
     UiStyle.MINIMAL -> UiMetrics(
         cardRadius = 22.dp,
         innerRadius = 8.dp,
@@ -216,28 +156,6 @@ internal fun metricsOf(style: Int): UiMetrics = when (style) {
         cardElevation = 0.dp,
         cardStyle = CardStyle.BORDER_ON_SURFACE2,
         dockPill = DockPill.GREY,
-        dockGlass = false,
-        glowBackdrop = false
-    )
-
-    UiStyle.MATERIAL3 -> UiMetrics(
-        cardRadius = 22.dp,
-        innerRadius = 12.dp,
-        courseRadius = 12.dp,
-        pagePadding = 20.dp,
-        cardPadding = 16.dp,
-        cardGap = 12.dp,
-        titleSize = 24.sp,
-        rowHeight = 38.dp,
-        dockRadius = 22.dp,
-        dockHeight = 60.dp,
-        dockMarginH = 12.dp,
-        dockMarginBottom = 14.dp,
-        iconButtonSize = 36.dp,
-        weekNavSize = 30.dp,
-        cardElevation = 0.dp,
-        cardStyle = CardStyle.TONAL,
-        dockPill = DockPill.SOFT_ACCENT,
         dockGlass = false,
         glowBackdrop = false
     )

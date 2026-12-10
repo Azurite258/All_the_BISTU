@@ -207,7 +207,7 @@ private fun AppRoot(
     // ── 超星学习通：登录态 + 同步结果（入口只有学习页那张卡，没有中间页）──
     val chaoxingSession = remember { ChaoxingSession(context) }
     val chaoxingSessionLoggedIn by chaoxingSession.loggedIn.collectAsState()
-    // 测试账号（00000000）没有超星会话，但界面按「已登录」渲染，数据全部来自 TestAccount
+    // 测试账号没有超星会话，但界面按「已登录」渲染，数据全部来自 TestAccount
     val isTestAccount = AuthHolder.isTestSession
     val chaoxingLoggedIn = chaoxingSessionLoggedIn || isTestAccount
     val chaoxingAccountId by chaoxingSession.accountId.collectAsState()
@@ -217,16 +217,18 @@ private fun AppRoot(
     androidx.compose.runtime.DisposableEffect(chaoxingSession) {
         onDispose { chaoxingSession.close() }
     }
-    // 考试页解析不动时存一份原文到 files/ChaoxingDumps/，下次联调直接看，不用重新抓包
+    // 仅 Debug 转储考试页面原文；正式构建只记诊断摘要。
     val chaoxingApi = remember {
         ChaoxingApi(
             session = chaoxingSession,
-            dumpHtml = { name, html ->
-                runCatching {
-                    val dir = File(context.filesDir, "ChaoxingDumps").apply { mkdirs() }
-                    File(dir, "$name.html").writeText(html)
+            dumpHtml = if (BuildConfig.DEBUG) {
+                { name, html ->
+                    runCatching {
+                        val dir = File(context.filesDir, "ChaoxingDumps").apply { mkdirs() }
+                        File(dir, "$name.html").writeText(html)
+                    }.onFailure { com.bistu.allthebistu.data.log.AppLog.w("ChaoxingDump", "保存考试页面原文失败") }
                 }
-            }
+            } else null
         )
     }
     val chaoxingStore = remember { ChaoxingStore(context) }

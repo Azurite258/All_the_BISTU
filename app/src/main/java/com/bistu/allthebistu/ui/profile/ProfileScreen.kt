@@ -2,9 +2,10 @@ package com.bistu.allthebistu.ui.profile
 
 import android.content.Context
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import com.bistu.allthebistu.R
-import com.bistu.allthebistu.data.log.DumpExporter
+import com.bistu.allthebistu.data.log.DiagnosticsExport
 import com.bistu.allthebistu.data.prefs.AppIconManager
 import com.bistu.allthebistu.data.prefs.CustomIconStore
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -78,7 +79,6 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.CompositionLocalProvider
-import com.bistu.allthebistu.data.log.AppLog
 import com.bistu.allthebistu.data.prefs.AppSettings
 import com.bistu.allthebistu.data.prefs.AvatarStore
 import com.bistu.allthebistu.data.prefs.CourseColorScheme
@@ -98,6 +98,7 @@ import com.bistu.allthebistu.ui.theme.UiStyle
 import com.bistu.allthebistu.ui.theme.rememberWallpaperPreview
 import com.bistu.allthebistu.ui.theme.pageBackgroundColor
 import com.bistu.allthebistu.ui.theme.opaqueSurface
+import com.bistu.allthebistu.ui.theme.insetCornerRadius
 import androidx.compose.ui.viewinterop.AndroidView
 import android.widget.ImageView
 import androidx.compose.ui.graphics.ImageBitmap
@@ -148,8 +149,8 @@ fun ProfileScreen(
     var showAccountSheet by remember { mutableStateOf(false) }
     var showAbout by remember { mutableStateOf(false) }
     var showLogoutConfirm by remember { mutableStateOf(false) }
-    // 导出原始报文前先问一句：里面可能有学号、姓名、课程表
-    var showDumpConfirm by remember { mutableStateOf(false) }
+    // 导出前先问一句：虽然是脱敏过的，仍只该发给可信的人
+    var showExportConfirm by remember { mutableStateOf(false) }
     /** 外观成了二级页：一层列表里铺四组设置太挤，点进去单独改 */
     var showAppearance by remember { mutableStateOf(false) }
     /** 界面风格和外观是**平级**的两个入口，不是外观里的子项 */
@@ -260,19 +261,20 @@ fun ProfileScreen(
                 trailing = if (settings.hasAiKey) "已配置" else "未配置",
                 onClick = onOpenAiSettings
             )
-            // 登录出问题时不用连电脑：日志一直在 filesDir/logs 里滚，
-            // 点这里把最近两份打包分享出去，直接发给我就能定位
+            // 登录出问题时不用连电脑：日志和（Debug 下的）接口原文一次打包，
+            // 分享前统一脱敏，直接发给我就能定位
             ActionRow(
-                title = "诊断日志",
-                trailing = "导出并分享",
-                onClick = { AppLog.share(context) }
+                title = "导出诊断信息",
+                trailing = "日志 + 报文 · 自动脱敏",
+                onClick = { showExportConfirm = true }
             )
-            // 教务考试 / 超星接口都是逆向的，字段靠猜。接口出错时原文存在
-            // filesDir/ExamDumps、ChaoxingDumps，点这里打包发出去，联调不用抓包
+            // 占位入口：里面暂时没有任何功能，先别往这里写东西
             ActionRow(
-                title = "接口原始报文",
-                trailing = "导出并分享",
-                onClick = { showDumpConfirm = true }
+                title = "开发者模式",
+                trailing = "暂未开放",
+                onClick = {
+                    Toast.makeText(context, "开发者模式还没做", Toast.LENGTH_SHORT).show()
+                }
             )
         }
 
@@ -320,29 +322,30 @@ fun ProfileScreen(
         AboutDialog(onDismiss = { showAbout = false })
     }
 
-    if (showDumpConfirm) {
+    if (showExportConfirm) {
         AlertDialog(
-            onDismissRequest = { showDumpConfirm = false },
-            title = { Text("导出接口原始报文") },
+            onDismissRequest = { showExportConfirm = false },
+            title = { Text("导出诊断信息") },
             text = {
                 Text(
-                    "这些是教务 / 超星接口的原始响应，里面可能包含你的学号、姓名、" +
-                        "课程和考试安排。\n\n" +
-                        "只发给可信的人（比如帮你排查问题的同学或开发者）；" +
-                        "发到群里、论坛或公开仓库等于把自己的课表和身份公开。\n\n" +
-                        "不含密码，也不含登录凭证（Cookie 不会写进报文）。",
+                    "会打包最近的运行日志，加上接口原始响应（原始响应只在调试版才有）。\n\n" +
+                        "分享前会自动隐藏学号、姓名、手机号、证件、邮箱、Cookie 和令牌，" +
+                        "统一替换成 <已隐藏>；字段名、课程名、考场、时间和错误码保留，" +
+                        "否则没法定位问题。\n\n" +
+                        "脱敏不能保证万无一失（比如课程备注里自己写了名字），" +
+                        "所以仍然只发给可信的人，别发到群里或公开仓库。",
                     fontSize = 13.sp,
                     lineHeight = 20.sp
                 )
             },
             confirmButton = {
                 TextButton(onClick = {
-                    showDumpConfirm = false
-                    DumpExporter.share(context)
-                }) { Text("确认导出") }
+                    showExportConfirm = false
+                    DiagnosticsExport.share(context)
+                }) { Text("导出并分享") }
             },
             dismissButton = {
-                TextButton(onClick = { showDumpConfirm = false }) { Text("取消") }
+                TextButton(onClick = { showExportConfirm = false }) { Text("取消") }
             }
         )
     }
@@ -833,7 +836,7 @@ private fun UiStyleEntryRow(
 /**
  * 三色点：底色 / 强调 / 正文。
  *
- * 只写风格名，用户看不出六套差别在哪；颜色比文字快。
+ * 只写风格名，用户看不出三套差别在哪；颜色比文字快。
  * 描边是必需的——深色风格下深色点会彻底融进背景。
  */
 @Composable
@@ -915,14 +918,14 @@ private fun UiStyleScreen(
                 ),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            SurfaceCard(
-                fixedPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
-            ) {
-                UiStyle.all.forEachIndexed { index, style ->
+            val optionInset = 8.dp
+            SurfaceCard(fixedPadding = PaddingValues(optionInset)) {
+                UiStyle.all.forEach { style ->
                     UiStyleOptionRow(
                         style = style,
                         selected = current == style,
                         isDark = isDark,
+                        optionShape = RoundedCornerShape(insetCornerRadius(LocalUiMetrics.current.cardRadius, optionInset)),
                         onClick = { onSelect(style) }
                     )
                 }
@@ -943,15 +946,15 @@ private fun UiStyleOptionRow(
     style: Int,
     selected: Boolean,
     isDark: Boolean,
+    optionShape: RoundedCornerShape,
     onClick: () -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            // 行高写死：选中行会加粗，字重一变行高就会跟着变一点，
-            // 六行里任意一行变高都会把下面的行整体推走，看起来就是「一直在动」
+            // 固定行高，避免选中字重变化推动下面的行。
             .height(STYLE_ROW_HEIGHT)
-            .clip(RoundedCornerShape(8.dp))
+            .clip(optionShape)
             // 选中底色由这里画，不再靠点击水波纹：
             // 水波纹是「按下出现、松手淡出」的一闪，和真正选中态看起来一样，
             // 每次点都会闪一块灰，还会按点击位置变形 —— 就是用户说的「一直在动」。
@@ -1373,15 +1376,18 @@ private fun ThemeSegmented(current: Int, onChange: (Int) -> Unit) {
     val track = colors.onSurface.copy(alpha = if (isDark) 0.07f else 0.12f)
     // 选中块：浅色是纯白（靠一层薄影与轨道分开），深色比轨道亮一档
     val thumb = if (isDark) colors.onSurface.copy(alpha = 0.13f) else Color.White
-    val thumbShape = RoundedCornerShape(8.dp)
+    val metrics = LocalUiMetrics.current
+    val trackRadius = insetCornerRadius(metrics.cardRadius, metrics.cardPadding)
+    val trackInset = 3.dp
+    val thumbShape = RoundedCornerShape(insetCornerRadius(trackRadius, trackInset))
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(trackRadius))
             .background(track)
-            .padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(3.dp)
+            .padding(trackInset),
+        horizontalArrangement = Arrangement.spacedBy(trackInset)
     ) {
         options.forEach { (mode, label) ->
             val selected = current == mode
@@ -1429,6 +1435,8 @@ private fun ThemeSegmented(current: Int, onChange: (Int) -> Unit) {
 @Composable
 private fun ColorSchemeRow(current: Int, isDark: Boolean, onChange: (Int) -> Unit) {
     val style = LocalUiStyle.current
+    val metrics = LocalUiMetrics.current
+    val optionShape = RoundedCornerShape(insetCornerRadius(metrics.cardRadius, metrics.cardPadding))
     val options = listOf(
         CourseColorScheme.FOLLOW_STYLE to "跟随",
         CourseColorScheme.SCHOOL to "学校",
@@ -1444,7 +1452,7 @@ private fun ColorSchemeRow(current: Int, isDark: Boolean, onChange: (Int) -> Uni
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(optionShape)
                     .background(
                         if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
                         else MaterialTheme.colorScheme.surfaceVariant
@@ -1452,7 +1460,7 @@ private fun ColorSchemeRow(current: Int, isDark: Boolean, onChange: (Int) -> Uni
                     .border(
                         width = if (selected) 1.dp else 0.dp,
                         color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                        shape = RoundedCornerShape(10.dp)
+                        shape = optionShape
                     )
                     .clickable { onChange(scheme) }
                     .padding(vertical = 9.dp),
@@ -1661,9 +1669,13 @@ private const val SCRIM_STEP = 10
 /**
  * 「界面风格」页的固定几何。
  *
- * 这一页是拿来**对照**六套风格的：卡片内边距、行高、左右留白只要跟着风格变，
- * 每切一次列表就整体挪一下，看起来像一直在动。所以这里锁死一套数值，
+ * 这一页是拿来**对照**三套风格的：卡片内边距、行高、左右留白只要跟着风格变，
+ * 每切一次列表就整体挪一下，看起来像一直在动。所以留白与行高锁死一套数值，
  * 与当前选中的风格无关。
+ *
+ * 例外是圆角：行内高亮块读的仍是 `LocalUiMetrics.current.cardRadius`（当前三套都是 22dp），
+ * 因为外层卡片的圆角跟着风格走，内层只有同样读风格值才能保持同心；
+ * 锁成常量会在某套半径被改动时让内外圆角错开。要真正锁死，得连卡片的圆角一起锁。
  */
 private val STYLE_PAGE_PADDING = 20.dp
 private val STYLE_ROW_HEIGHT = 52.dp

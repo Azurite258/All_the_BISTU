@@ -1,11 +1,7 @@
 package com.bistu.allthebistu.data.log
 
-import android.content.ClipData
 import android.content.Context
-import android.content.Intent
-import android.os.Build
 import android.util.Log
-import androidx.core.content.FileProvider
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -150,82 +146,6 @@ object AppLog {
         }
     }
 
-    /**
-     * 把日志打包成一个 txt 分享出去。
-     *
-     * 没有电脑、或者 adb 连不上的时候，用户能自己把日志发出来，
-     * 不用再靠「描述现象」来反推。
-     */
-    fun share(context: Context) {
-        flush()
-        val dir = logDir ?: return
-        val target = runCatching {
-            val outDir = File(context.cacheDir, "diagnostics").apply { mkdirs() }
-            outDir.listFiles()?.filter { it.name.startsWith("all-the-bistu-log-") }?.forEach { it.delete() }
-            val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
-            val file = File(outDir, "all-the-bistu-log-$stamp.txt")
-            file.bufferedWriter().use { out ->
-                out.appendLine("App: All the BISTU ${versionName(context)}")
-                out.appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL} / Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
-                out.appendLine("Time: ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())}")
-                out.appendLine("=".repeat(60))
-                // 先老的、后新的，顺时间线读
-                (MAX_FILES - 1 downTo 1).forEach { i ->
-                    val old = File(dir, "$FILE_NAME.$i")
-                    if (old.exists()) {
-                        out.appendLine()
-                        out.appendLine("──── ${old.name} ────")
-                        out.append(old.readText())
-                    }
-                }
-                val current = File(dir, FILE_NAME)
-                if (current.exists()) {
-                    out.appendLine()
-                    out.appendLine("──── ${current.name} ────")
-                    out.append(current.readText())
-                }
-                // 附加的原始数据（接口响应等）。单独成文件是为了不刷掉滚动日志，
-                // 但排查时必须一起看，比如「某门课从课表里消失」要对着原始 JSON 才能定位
-                dir.listFiles()
-                    ?.filter { it.isFile && it.extension == "txt" && !it.name.startsWith(FILE_NAME) }
-                    ?.sortedBy { it.name }
-                    ?.forEach { extra ->
-                        out.appendLine()
-                        out.appendLine("──── ${extra.name} (${extra.length()} bytes) ────")
-                        val res = runCatching { BoundedTextReader.read(extra, 200_000) }.getOrNull()
-                        if (res != null) {
-                            out.append(res.text)
-                            if (res.truncated) out.appendLine("\n…（已按 200KB 截断）")
-                        } else {
-                            out.appendLine("（读取失败，文件可能已轮转）")
-                        }
-                        out.appendLine()
-                    }
-            }
-            file
-        }.getOrNull() ?: return
-
-        runCatching {
-            val uri = FileProvider.getUriForFile(
-                context,
-                "${context.packageName}.fileprovider",
-                target
-            )
-            val send = Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"
-                putExtra(Intent.EXTRA_STREAM, uri)
-                putExtra(Intent.EXTRA_SUBJECT, "All the BISTU 诊断日志")
-                clipData = ClipData.newRawUri("log", uri)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(
-                Intent.createChooser(send, "导出诊断日志")
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
-        }.onFailure { Log.w("AppLog", "分享日志失败: ${it.message}") }
-    }
-
     // ───────────────────────────────────────────────────────────
     // 内部
     // ───────────────────────────────────────────────────────────
@@ -259,8 +179,4 @@ object AppLog {
             from.renameTo(to)
         }
     }
-
-    private fun versionName(context: Context): String = runCatching {
-        context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
-    }.getOrDefault("")
 }

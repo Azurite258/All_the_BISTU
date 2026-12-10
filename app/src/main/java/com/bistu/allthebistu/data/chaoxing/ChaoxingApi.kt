@@ -37,7 +37,7 @@ class ChaoxingApi(
      * 只为「考试」这条未验证的链路服务：接口结构还没实测过，
      * 出问题时直接从 files/ChaoxingDumps 里捞一份来看，比让用户抓包快得多。
      */
-    private val dumpHtml: (name: String, html: String) -> Unit = { _, _ -> }
+    private val dumpHtml: ((name: String, html: String) -> Unit)? = null
 ) {
 
     /** 本次进程只转储一份考试页，避免 22 门课存 22 个文件 */
@@ -384,8 +384,8 @@ class ChaoxingApi(
             val emptyPage = ChaoxingParsers.isEmptyExamList(doc)
             if (items.isEmpty() && !emptyPage) {
                 // 结构不认识的页面：存一份原文，等下次联调时直接看，不用再跑一遍抓包
-                if (examDumped.compareAndSet(false, true)) {
-                    dumpHtml("exam_${course.courseId}", body)
+                if (dumpHtml != null && examDumped.compareAndSet(false, true)) {
+                    dumpHtml.invoke("exam_${course.courseId}", body)
                 }
                 note("考试：${path.substringAfter("chaoxing.com")} 没解析出条目（${body.length} 字节）")
                 continue

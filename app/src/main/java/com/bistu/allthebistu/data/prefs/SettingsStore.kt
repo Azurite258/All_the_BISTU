@@ -1,6 +1,7 @@
 package com.bistu.allthebistu.data.prefs
 
 import android.content.Context
+import androidx.datastore.core.DataMigration
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -127,9 +128,38 @@ object CourseColorScheme {
     const val DOPAMINE = 2
 }
 
+private val uiStyleKey = intPreferencesKey("ui_style")
+private fun courseSchemeKey(style: Int) = intPreferencesKey("course_scheme_style_$style")
+
+internal object UiStyleMigration : DataMigration<Preferences> {
+    override suspend fun shouldMigrate(currentData: Preferences): Boolean =
+        currentData[uiStyleKey]?.let { UiStyle.sanitize(it) != it } == true ||
+            UiStyle.retiredIds.any { courseSchemeKey(it) in currentData }
+
+    override suspend fun migrate(currentData: Preferences): Preferences {
+        val updated = currentData.toMutablePreferences()
+        currentData[uiStyleKey]?.let { old ->
+            val replacement = UiStyle.sanitize(old)
+            if (replacement != old) {
+                updated[uiStyleKey] = replacement
+                // 只迁移升级前实际在用的风格，且不覆盖目标风格已经保存的选择。
+                val target = courseSchemeKey(replacement)
+                if (old in UiStyle.retiredIds && target !in updated) {
+                    currentData[courseSchemeKey(old)]?.let { updated[target] = it }
+                }
+            }
+        }
+        UiStyle.retiredIds.forEach { updated.remove(courseSchemeKey(it)) }
+        return updated.toPreferences()
+    }
+
+    override suspend fun cleanUp() = Unit
+}
+
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(
     name = "app_settings",
-    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() }
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+    produceMigrations = { listOf(UiStyleMigration) }
 )
 
 /** 设置存储（DataStore） */
@@ -139,8 +169,8 @@ class SettingsStore(private val context: Context) {
         val THEME_MODE = intPreferencesKey("theme_mode")
         val FONT_LEVEL = intPreferencesKey("font_level")
 
-        /** 界面风格（六套之一） */
-        val UI_STYLE = intPreferencesKey("ui_style")
+        /** 界面风格 */
+        val UI_STYLE = uiStyleKey
 
         /**
          * 0.17 之前的全局课程配色键。
@@ -153,10 +183,9 @@ class SettingsStore(private val context: Context) {
         /**
          * 某套风格下的课程配色覆盖值。
          *
-         * 用「一风格一个键」而不是一个全局键：用户给 Linear 挑了高对比、
-         * 给 iOS 挑了柔和，这两件事要能同时记住。
+         * 用「一风格一个键」而不是全局键，切回某套风格时还原自己的选择。
          */
-        fun courseSchemeFor(style: Int) = intPreferencesKey("course_scheme_style_$style")
+        fun courseSchemeFor(style: Int) = courseSchemeKey(style)
 
         /** 自建昵称（只存本机，不跟学校系统同步） */
         val NICKNAME = stringPreferencesKey("nickname")

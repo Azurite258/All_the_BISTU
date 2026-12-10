@@ -15,15 +15,15 @@ import com.bistu.allthebistu.data.prefs.ThemeMode
  *
  * 两个正交维度：
  * - [themeMode] 决定明暗（跟随系统 / 浅 / 深）
- * - [uiStyle] 决定配色、圆角、层次（六套风格，见 [UiStyle]）
+ * - [uiStyle] 决定配色、圆角、层次（三套风格，见 [UiStyle]）
  *
- * 六套风格共用同一套页面结构，只换令牌——换风格不改布局，
+ * 三套风格共用同一套页面结构，只换令牌——换风格不改布局，
  * 这样切换时才不会出现某一套独有的错位。
  *
  * @param themeMode 0=跟随系统 1=浅色 2=深色
- * @param uiStyle 界面风格，见 [UiStyle]；非法值收敛到原版
+ * @param uiStyle 界面风格，见 [UiStyle]；旧值迁移，非法值回落到默认风格
  * @param useDynamicColor 是否用 Material You 动态取色
- *        （默认关闭：动态取色会把风格配色整个盖掉，六套风格就没意义了）
+ *        （默认关闭：动态取色会把风格配色整个盖掉，三套风格就没意义了）
  */
 @Composable
 fun Study1Theme(

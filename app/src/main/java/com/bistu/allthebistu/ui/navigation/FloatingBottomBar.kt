@@ -108,25 +108,22 @@ fun FloatingBottomBar(
     val metrics = LocalUiMetrics.current
     val uiStyle = LocalUiStyle.current
 
-    // 方向稿把强调色拆成两个令牌：--accent 只用于填充，--accent-text 用于文字。
-    // #FF6A00 当小字压白只有 2.87:1，必须换深一档的那个。
+    // 强调色的填充版和文字版各用自己的颜色令牌。
     val accentColor = UiStyle.accent(uiStyle, isDarkSurface)
     val accentText = UiStyle.accentText(uiStyle, isDarkSurface)
-    val accentSoft = UiStyle.accentSoft(uiStyle, isDarkSurface)
     val fgOnSurface = MaterialTheme.colorScheme.onSurface
     // 极简的选中块是固定灰 #EDEDED + 近黑字，不用强调色
     val greyPill = if (isDarkSurface) Color(0xFF2A2A2A) else Color(0xFFEDEDED)
     val greyPillText = if (isDarkSurface) Color(0xFFEDEDED) else Color(0xFF111111)
 
     // 材质**只**由界面风格决定，没有用户开关：
-    // iOS 是玻璃，其余五套实心。澎湃 / 原版原本也是玻璃，但这两套没有彩色光晕可透，
+    // iOS 是玻璃，原版和极简保留实心底栏。过去没有彩色光晕的风格也用了玻璃，
     // 玻璃体只能压深一档来分离，浅色下底栏泛灰、压在卡片上像脏了一块，已按用户要求去掉。
     val isGlass = metrics.dockGlass
     val hairline = MaterialTheme.colorScheme.outline.copy(alpha = 0.16f)
     // 选中块的底色；DockPill.NONE 时压根不画（HyperOS 只靠文字变色）
     val pillColor = when (metrics.dockPill) {
         DockPill.SOLID_ACCENT -> accentColor
-        DockPill.SOFT_ACCENT -> accentSoft
         DockPill.GREY -> greyPill
         DockPill.GLASS_WHITE -> Color.White.copy(alpha = 0.92f)
         else -> Color.Transparent

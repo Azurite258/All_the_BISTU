@@ -8,7 +8,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 测试账号（00000000 / 00000000）的守卫用例。
+ * 本地演示账号的守卫用例。
  *
  * 这个账号是本地模拟的入口，一旦凭据判断写错，真实登录就会被劫持；
  * 余额显示也依赖 [PortalCardApi.formatMoney] 对 ∞ 的处理。
@@ -16,7 +16,7 @@ import org.junit.Test
 class TestAccountTest {
 
     @Test
-    fun `只有 8 个 0 的学号和密码能通过`() {
+    fun `只有匹配的本地演示凭据能通过`() {
         assertTrue(TestAccount.matches("00000000", "00000000"))
         // 位数不对 / 混了字母 / 有空格都不该放行
         assertFalse(TestAccount.matches("0000000", "00000000"))

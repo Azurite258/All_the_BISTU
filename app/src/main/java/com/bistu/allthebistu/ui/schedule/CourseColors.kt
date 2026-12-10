@@ -229,7 +229,6 @@ object CourseColors {
     fun styleBorderColor(index: Int, tone: CourseTone, style: Int): Color = when (style) {
         // 玻璃白边只对浅色课块成立：深色课块上几乎没有意义，留 5% 只为勾勒边缘
         UiStyle.IOS -> Color.White.copy(alpha = if (tone.lightness < 0.5f) 0.05f else 0.55f)
-        UiStyle.LINEAR -> Color.hsl(hueOf(index), 0.40f, tone.textLightness).copy(alpha = 0.20f)
         else -> Color.hsl(hueOf(index), 0.40f, tone.textLightness).copy(alpha = 0.13f)
     }
 

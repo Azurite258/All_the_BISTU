@@ -23,9 +23,8 @@ import kotlin.random.Random
  * 登录后所有数据（昵称、学号、一卡通、学业报告）都是本地随机生成的，
  * 只为把界面点亮，方便在没有校园网 / 没有真实身份的时候走完整流程。
  *
- * 开关在 `app/build.gradle.kts` 里：默认**开着**（日常调试要用），
- * 发版给普通用户时加 `-PtestAccount=false` 打包即可，登录页会自动回落到真实 CAS。
- * 以前是这里的常量，改起来容易「打包时忘了改回来」，所以挪进了 BuildConfig。
+ * 开关由 BuildConfig 提供：Debug 默认启用，Release 默认走真实 CAS。
+ * `-PtestAccount=true` 仅用于明确的内部演示构建。
  */
 object TestAccount {
 
@@ -35,7 +34,7 @@ object TestAccount {
     const val ID = "00000000"
     const val PASSWORD = "00000000"
 
-    /** 是否是测试账号的凭据（学号 + 密码都必须是 8 个 0） */
+    /** 是否启用了测试账号，且凭据与本地演示值匹配。 */
     fun matches(id: String, password: String): Boolean =
         ENABLED && id == ID && password == PASSWORD
 

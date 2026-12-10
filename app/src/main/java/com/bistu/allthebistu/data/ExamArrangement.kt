@@ -413,6 +413,7 @@ object ExamDump {
     private var lastDigest: String? = null
 
     fun save(context: Context, tag: String, body: String): Unit = synchronized(dumpLock) {
+        if (!com.bistu.allthebistu.BuildConfig.DEBUG) return
         val digest = "$tag:${body.length}:${body.hashCode()}"
         if (digest == lastDigest) return
         lastDigest = digest

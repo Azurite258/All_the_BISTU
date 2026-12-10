@@ -15,14 +15,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -34,7 +36,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -150,68 +154,37 @@ fun ApiKeySheet(
             // ── 密钥 ──
             H2("API Key")
             Spacer(Modifier.height(8.dp))
-            FieldBox {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    BasicTextField(
-                        value = apiKey,
-                        onValueChange = {
-                            apiKey = it.trim().take(120)
-                            testResult = null
-                        },
-                        singleLine = true,
-                        textStyle = TextStyle(fontSize = 14.sp, color = colors.onSurface),
-                        cursorBrush = SolidColor(colors.primary),
-                        visualTransformation = if (showKey) {
-                            VisualTransformation.None
-                        } else {
-                            PasswordVisualTransformation()
-                        },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        modifier = Modifier.weight(1f),
-                        decorationBox = { inner ->
-                            if (apiKey.isEmpty()) {
-                                Text(
-                                    text = "sk-…（粘贴服务商后台的密钥）",
-                                    fontSize = 14.sp,
-                                    color = colors.onSurfaceVariant.copy(alpha = 0.6f)
-                                )
-                            }
-                            inner()
-                        }
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = if (showKey) "隐藏" else "显示",
-                        fontSize = 12.sp,
-                        color = colors.primary,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .clickable { showKey = !showKey }
-                            .padding(horizontal = 4.dp, vertical = 2.dp)
-                    )
+            ApiConfigField(
+                value = apiKey,
+                onValueChange = {
+                    apiKey = it.trim().take(120)
+                    testResult = null
+                },
+                fieldName = "API Key",
+                keyboardType = KeyboardType.Password,
+                visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+                placeholder = { Text("sk-…（粘贴服务商后台的密钥）", fontSize = 14.sp) },
+                trailingIcon = {
+                    TextButton(onClick = { showKey = !showKey }) {
+                        Text(if (showKey) "隐藏" else "显示", fontSize = 12.sp)
+                    }
                 }
-            }
+            )
 
             Spacer(Modifier.height(22.dp))
 
-            // ── 地址 ──
             H2("接口地址")
             Spacer(Modifier.height(8.dp))
-            FieldBox {
-                BasicTextField(
-                    value = baseUrl,
-                    onValueChange = {
-                        baseUrl = it.trim().take(160)
-                        testResult = null
-                        markCustom()
-                    },
-                    singleLine = true,
-                    textStyle = TextStyle(fontSize = 14.sp, color = colors.onSurface),
-                    cursorBrush = SolidColor(colors.primary),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
+            ApiConfigField(
+                value = baseUrl,
+                onValueChange = {
+                    baseUrl = it.trim().take(160)
+                    testResult = null
+                    markCustom()
+                },
+                fieldName = "接口地址",
+                keyboardType = KeyboardType.Uri
+            )
             Spacer(Modifier.height(6.dp))
             Text(
                 text = "填接口根地址即可，App 会自动接上 /chat/completions",
@@ -221,23 +194,17 @@ fun ApiKeySheet(
 
             Spacer(Modifier.height(22.dp))
 
-            // ── 模型 ──
             H2("模型")
             Spacer(Modifier.height(8.dp))
-            FieldBox {
-                BasicTextField(
-                    value = model,
-                    onValueChange = {
-                        model = it.trim().take(60)
-                        testResult = null
-                        markCustom()
-                    },
-                    singleLine = true,
-                    textStyle = TextStyle(fontSize = 14.sp, color = colors.onSurface),
-                    cursorBrush = SolidColor(colors.primary),
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
+            ApiConfigField(
+                value = model,
+                onValueChange = {
+                    model = it.trim().take(60)
+                    testResult = null
+                    markCustom()
+                },
+                fieldName = "模型"
+            )
 
             Spacer(Modifier.height(18.dp))
 
@@ -340,19 +307,37 @@ private fun H2(text: String) {
 }
 
 @Composable
-private fun FieldBox(content: @Composable () -> Unit) {
+private fun ApiConfigField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    fieldName: String,
+    keyboardType: KeyboardType = KeyboardType.Text,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+    placeholder: (@Composable () -> Unit)? = null,
+    trailingIcon: (@Composable () -> Unit)? = null,
+) {
     val colors = MaterialTheme.colorScheme
-    val metrics = LocalUiMetrics.current
-    val isDark = colors.background.luminance() < 0.5f
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(metrics.innerRadius * 0.7f))
-            .background(colors.onSurface.copy(alpha = if (isDark) 0.10f else 0.05f))
-            .padding(horizontal = 12.dp, vertical = 11.dp)
-    ) {
-        content()
-    }
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = Modifier.fillMaxWidth().semantics { contentDescription = fieldName },
+        singleLine = true,
+        textStyle = TextStyle(fontSize = 14.sp, color = colors.onSurface),
+        keyboardOptions = KeyboardOptions(keyboardType = keyboardType, autoCorrectEnabled = false),
+        visualTransformation = visualTransformation,
+        placeholder = placeholder,
+        trailingIcon = trailingIcon,
+        shape = RoundedCornerShape(12.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedContainerColor = colors.surfaceVariant,
+            unfocusedContainerColor = colors.surfaceVariant,
+            focusedBorderColor = colors.primary,
+            unfocusedBorderColor = Color.Transparent,
+            focusedPlaceholderColor = colors.onSurfaceVariant.copy(alpha = 0.6f),
+            unfocusedPlaceholderColor = colors.onSurfaceVariant.copy(alpha = 0.6f),
+            cursorColor = colors.primary
+        )
+    )
 }
 
 @Composable

@@ -484,7 +484,7 @@ class ScheduleViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 一次接口返回 → 界面状态：调用方式、原始报文、缓存三件事都收口在这 */
     private fun applyExamRaw(raw: JwxtApi.ExamRaw) {
-        AppLog.d(TAG, "考试安排调用: ${raw.call}；尝试 ${raw.attempts.joinToString(" | ")}")
+        AppLog.d(TAG, "考试安排 ${JwxtApi.API_EXAM}：${raw.call}；尝试 ${raw.attempts.joinToString(" | ")}")
 
         if (raw.call == "none") {
             if (raw.body.isNotBlank()) ExamDump.save(getApplication(), "nobody", raw.body)
@@ -504,10 +504,11 @@ class ScheduleViewModel(app: Application) : AndroidViewModel(app) {
             onSuccess = { outcome -> applyExamOutcome(outcome, raw.body) },
             onFailure = { e ->
                 ExamDump.save(getApplication(), "parse_fail", raw.body)
+                AppLog.w(TAG, "考试数据解析失败 (${JwxtApi.API_EXAM})：${e.javaClass.simpleName}")
                 _uiState.update {
                     it.copy(
                         examLoading = false,
-                        examError = "考试数据解析失败：${e.message}（原文已转储）"
+                        examError = "考试数据解析失败，请稍后重试"
                     )
                 }
             }
@@ -520,19 +521,21 @@ class ScheduleViewModel(app: Application) : AndroidViewModel(app) {
         when (outcome) {
             is ExamArrangementParser.ParseOutcome.MissingRows -> {
                 ExamDump.save(getApplication(), "missing_rows", rawBody)
+                AppLog.w(TAG, "考试响应缺少列表字段 (${JwxtApi.API_EXAM})")
                 _uiState.update {
                     it.copy(
                         examLoading = false,
-                        examError = "考试响应缺少列表字段（原文已存 files/ExamDumps）"
+                        examError = "考试响应缺少列表字段"
                     )
                 }
             }
             is ExamArrangementParser.ParseOutcome.AllRowsInvalid -> {
                 ExamDump.save(getApplication(), "dirty_rows", rawBody)
+                AppLog.w(TAG, "考试响应字段无法识别 (${JwxtApi.API_EXAM})：${outcome.rawRowCount} 行")
                 _uiState.update {
                     it.copy(
                         examLoading = false,
-                        examError = "返回了 ${outcome.rawRowCount} 行但字段无法识别（原文已存 files/ExamDumps）"
+                        examError = "返回了 ${outcome.rawRowCount} 行但字段无法识别"
                     )
                 }
             }

@@ -508,19 +508,10 @@ private fun HyperIconButton(
     val m = LocalUiMetrics.current
     val uiStyle = LocalUiStyle.current
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    // 方向稿 .icon-btn：36dp 圆钮（iOS 38dp），底色 --surface + --shadow；
-    // Linear 换成 1px --line 描边、无阴影；极简用 surface-2 + 描边；
-    // M3 用 accent-soft 底 + accent-text 图标；iOS 半透明白 + 白边 + 内高光。
-    val bg = when (uiStyle) {
-        UiStyle.MATERIAL3 -> UiStyle.accentSoft(uiStyle, isDark)
-        UiStyle.IOS -> Color.White.copy(alpha = 0.55f)
-        // 极简的按钮底色是 --surface-2，也就是列表里的纯白（与卡片同色，靠描边分离）
-        else -> MaterialTheme.colorScheme.surface
-    }
-    val tint = when (uiStyle) {
-        UiStyle.MATERIAL3 -> UiStyle.accentText(uiStyle, isDark)
-        else -> MaterialTheme.colorScheme.onSurface
-    }
+    // 原版与极简沿用卡片底色；iOS 沿用玻璃按钮底色。
+    val bg = if (uiStyle == UiStyle.IOS) Color.White.copy(alpha = 0.55f)
+        else MaterialTheme.colorScheme.surface
+    val tint = MaterialTheme.colorScheme.onSurface
     Box(
         modifier = Modifier
             .size(m.iconButtonSize)
@@ -618,13 +609,12 @@ private fun WeekSelector(
     // 深色下基本看不见（用户反馈「蓝色箭头对比度太低」）。深色改成 0.12 的 onSurface
     // ——只是让圆钮比卡片亮一档，轮廓由发丝线交代，箭头直接跟标题同色（近白）。
     val navBg = when {
-        uiStyle == UiStyle.LINEAR -> MaterialTheme.colorScheme.surfaceVariant
         uiStyle == UiStyle.IOS && isDark -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
         uiStyle == UiStyle.IOS -> Color.White.copy(alpha = 0.58f)
         else -> UiStyle.accentSoft(uiStyle, isDark)
     }
     val navTint = when {
-        uiStyle == UiStyle.LINEAR || uiStyle == UiStyle.MINIMAL -> MaterialTheme.colorScheme.onSurface
+        uiStyle == UiStyle.MINIMAL -> MaterialTheme.colorScheme.onSurface
         // 深色下 iOS 的强调蓝太暗，圆钮上的箭头改用与「第 8 周」同色的白
         uiStyle == UiStyle.IOS && isDark -> MaterialTheme.colorScheme.onSurface
         else -> UiStyle.accentText(uiStyle, isDark)

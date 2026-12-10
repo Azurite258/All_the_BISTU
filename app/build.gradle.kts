@@ -11,11 +11,13 @@ android {
         version = release(37)
     }
 
-    // 测试账号（8 个 0）开关。
-    // 默认开着 —— 日常调试要用；发版给普通用户时加 `-PtestAccount=false` 关掉，
-    // 关掉后登录页会回落到真实 CAS，其余逻辑不变。
-    val testAccountEnabled =
-        (project.findProperty("testAccount") as String?)?.toBoolean() ?: true
+    // Debug 保留演示账号；Release 默认关闭，仅明确制作内部演示包时可显式开启。
+    // 只接受 true / false（不认 1 / 0 / TRUE）：写错了要当场报错，不能悄悄当成 false，
+    // 否则「以为关掉了演示账号、其实没关」或反之，都要等装机才发现。
+    val testAccountOverride = providers.gradleProperty("testAccount").orNull?.let { raw ->
+        raw.trim().toBooleanStrictOrNull()
+            ?: error("-PtestAccount 只接受 true 或 false，收到的是 \"$raw\"")
+    }
 
     defaultConfig {
         applicationId = "com.bistu.allthebistu"
@@ -26,12 +28,14 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-        // 编进 BuildConfig：代码里不要再手改常量，避免"打包时忘了改回来"
-        buildConfigField("boolean", "TEST_ACCOUNT_ENABLED", testAccountEnabled.toString())
     }
 
     buildTypes {
+        debug {
+            buildConfigField("boolean", "TEST_ACCOUNT_ENABLED", (testAccountOverride ?: true).toString())
+        }
         release {
+            buildConfigField("boolean", "TEST_ACCOUNT_ENABLED", (testAccountOverride ?: false).toString())
             optimization {
                 enable = true
                 // 注意：不要把 kotlin.** 放进 packageScope。

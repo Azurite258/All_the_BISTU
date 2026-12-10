@@ -14,7 +14,7 @@
 | 生活 | 我的 |
 | :---: | :---: |
 | <img src="docs/screenshots/03-life.png" width="280" alt="生活"> | <img src="docs/screenshots/04-profile.png" width="280" alt="我的"> |
-| 一卡通当月消费与流水、图书馆空座、空教室查询 | 六套界面风格、配色、字体、壁纸，全部即时生效 |
+| 一卡通当月消费与流水、图书馆空座、空教室查询 | 三套界面风格、配色、字体、壁纸，全部即时生效 |
 
 >图片版本为v0.20-c版本，后续版本可能略有不同，但肯定大差不差的啦~
 
@@ -33,7 +33,7 @@
 | **学习** | 今日日程、学期概览（含待交作业 / 未读通知）、学业完成查询（学分 / 绩点 / 已修课程） |
 | **生活** | 一卡通（本月消费、网费充值、当月流水）、图书馆空座、按教学楼 + 节次查空教室 |
 | **提醒** | 课前提醒（AlarmManager 精确闹钟 + WorkManager 每日兜底）覆盖课程和自定义日程，按同一提前量响；超星**作业**按截止前 6 小时单独提醒（考试只列在清单里，不提醒）；另可把整学期课表写进系统日历 |
-| **外观** | 六套 UI 风格（原版 / 澎湃 / 线性 / 极简 / Material 3 / iOS 液态玻璃）、深浅主题、配色、字体档位、全局壁纸（蒙层强度可调） |
+| **外观** | 三套 UI 风格（原版 / 极简浅色 / iOS 液态玻璃）、深浅主题、配色、字体档位、全局壁纸（蒙层强度可调） |
 
 ## 技术栈
 
@@ -67,11 +67,11 @@ iOS端移植:LuoXS8889（测试中，测试版已上线）
 ## 构建
 
 ```bash
-# 需要 JDK 17+ 和 Android SDK（compileSdk 37）
+# 本机与 CI 使用 JDK 25；安装 Android SDK platforms;android-37.0 和 build-tools;36.0.0
 export JAVA_HOME=/path/to/jdk
-./gradlew assembleDebug        # 调试包
-./gradlew testDebugUnitTest    # 单元测试（404 例）
-./gradlew assembleRelease      # 未签名 release 包
+bash ./gradlew :app:assembleDebug        # 调试包
+bash ./gradlew :app:testDebugUnitTest    # JVM 单元测试
+bash ./gradlew :app:assembleRelease      # 未签名 release 包
 ```
 
 `app/build.gradle.kts` 里没有配 `signingConfig`，release 包需要自己对齐 + 签名：
@@ -92,7 +92,7 @@ app/src/main/java/com/bistu/allthebistu/
 │   ├── reminder/  提醒排程：课程、日程、超星作业（考试不提醒）
 │   ├── patch/     课程本地改动层（差异 + 快照 + 纯函数逻辑）
 │   └── prefs/     DataStore 设置：风格、主题、配色、字体、壁纸
-├── ui/            Compose 界面：课表 / 学习 / 生活 / 我的 + 六套风格令牌
+├── ui/            Compose 界面：课表 / 学习 / 生活 / 我的 + 三套风格令牌
 │   ├── chaoxing/  学习通登录页、作业清单、内置 WebView
 │   ├── textbook/  教材库与阅读器
 │   └── theme/     风格令牌、字体、壁纸
@@ -104,19 +104,17 @@ app/src/test/      纯 JVM 单元测试（解析、改动层、课表排布等�
 
 - **一卡通没有实时余额**：信息门户只提供当月数据，且这张流水表里没有微信转账充值和开水机水控，所以 App 只展示本月消费、网费充值和逐笔「交易后余额」。实时余额请到微信企业号「信息科大 E 卡通」查看。
 - **超星只覆盖本人视角的作业与考试**：课程页、作业页、考试页都是从 HTML 里解析的，学校改版就会失效；「通知未读」的字段语义还没用真实账号验证过。
-- **考试安排接口还没用真账号验证**：教务「我的考试安排」的参数和字段是反推的，拉不到会把原始报文存到 `files/ExamDumps/`，方便对字段。
+- **考试安排接口还没用真账号验证**：教务「我的考试安排」的参数和字段是反推的，只有 Debug 构建会将原始报文存到 `files/ExamDumps/`，方便核对字段。
 - **横屏未适配**，竖屏是唯一认真调过的方向。
 - 学校接口没有公开文档，全部靠抓包与页面反推，随时可能失效。
 
 ## 测试账号
 
-App 里带一个**完全离线**的演示账号：学号、密码都是 8 个 0。登录后所有数据（课表、一卡通、学业）都是本地随机生成，不发任何网络请求，只用于把界面点亮。
+App 里带一个**完全离线**的演示账号。登录后演示数据（课表、一卡通、学业）在本地生成，不请求教务系统。
 
-这个账号默认**开着**（方便调试）。要发给普通用户时，用 `-PtestAccount=false` 打包即可关掉，登录页会自动回落到真实统一身份认证：
+Debug 默认保留这个账号，Release 默认关闭并走正常的统一身份认证。仅在制作内部演示包时，才使用 `-PtestAccount=true` 显式开启；也可用 `-PtestAccount=false` 测试 Debug 下的正常登录流程。
 
-```bash
-./gradlew assembleRelease -PtestAccount=false
-```
+GitHub Actions 在 `main` 推送后先跑 JVM 单测，再上传 Debug APK。正式包不在 CI 中签名或发布。
 
 ## 许可证
 

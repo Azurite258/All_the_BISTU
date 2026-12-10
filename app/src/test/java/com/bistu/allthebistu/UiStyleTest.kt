@@ -1,6 +1,12 @@
 package com.bistu.allthebistu
 
+import androidx.compose.ui.unit.dp
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.preferencesOf
 import com.bistu.allthebistu.data.prefs.CourseColorScheme
+import com.bistu.allthebistu.data.prefs.UiStyleMigration
+import com.bistu.allthebistu.ui.theme.insetCornerRadius
+import kotlinx.coroutines.runBlocking
 import com.bistu.allthebistu.ui.schedule.CourseColors
 import com.bistu.allthebistu.ui.theme.UiStyle
 import org.junit.Assert.assertEquals
@@ -9,11 +15,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 六套界面风格。
+ * 三套界面风格。
  *
  * 这里守的是「换风格不能换出不可读的界面」这条底线，不是像素级还原：
  *  1. 每套风格 × 浅色/深色，正文、次要文字、按钮文字都要过 WCAG AA 的 4.5:1
- *  2. 卡片和页面底色必须能区分（否则层次没了，六套风格就长得一样）
+ *  2. 卡片和页面底色必须能区分（否则层次没了，三套风格就长得一样）
  *  3. 每套风格都要有配套课程色板，且换风格时课块颜色确实会变
  */
 class UiStyleTest {
@@ -87,13 +93,13 @@ class UiStyleTest {
     }
 
     @Test
-    fun `六套风格的配色互不相同`() {
+    fun `三套风格的配色互不相同`() {
         val signatures = UiStyle.all.map { style ->
             val cs = UiStyle.colorScheme(style, false)
             Triple(cs.primary, cs.background, cs.surface)
         }
         assertEquals(
-            "六套风格里出现了重复配色，用户切了等于没切",
+            "三套风格里出现了重复配色，用户切了等于没切",
             signatures.size,
             signatures.toSet().size
         )
@@ -118,19 +124,16 @@ class UiStyleTest {
      * 它们的方向稿值对应**深色模式**；其余四套对应**浅色模式**。
      */
     @Test
-    fun `六套风格的课程色参数与方向稿一致`() {
+    fun `三套风格的课程色参数与方向稿一致`() {
         // 稿子里的原值，以及它对应的是哪一端
         val fromDoc = mapOf(
-            UiStyle.HYPEROS to Triple(0.62f, 0.90f, 0.30f),
-            UiStyle.LINEAR to Triple(0.36f, 0.22f, 0.84f),
             UiStyle.MINIMAL to Triple(0.52f, 0.91f, 0.30f),
             UiStyle.ORIGINAL to Triple(0.11f, 0.34f, 0.97f),
-            UiStyle.MATERIAL3 to Triple(0.52f, 0.88f, 0.25f),
             UiStyle.IOS to Triple(0.74f, 0.84f, 0.26f)
         )
-        // 方向稿里就是深色界面的两套
-        val docIsDark = setOf(UiStyle.ORIGINAL, UiStyle.LINEAR)
-        assertEquals("方向稿里有六套风格", 6, fromDoc.size)
+        // 原版的方向稿值对应深色模式。
+        val docIsDark = setOf(UiStyle.ORIGINAL)
+        assertEquals(UiStyle.all.toSet(), fromDoc.keys)
         fromDoc.forEach { (style, v) ->
             val isDark = style in docIsDark
             val t = UiStyle.courseTone(style, isDark)
@@ -139,15 +142,15 @@ class UiStyleTest {
             assertEquals("${UiStyle.label(style)}（$where）明度", v.second, t.lightness, 0.001f)
             assertEquals("${UiStyle.label(style)}（$where）文字明度", v.third, t.textLightness, 0.001f)
         }
-        // 六套参数不能重复，否则「换风格课块跟着变」是假的
+        // 三套参数不能重复，否则「换风格课块跟着变」是假的
         assertEquals(
-            "六套风格的课程色参数有重复（深色）",
-            6,
+            "三套风格的课程色参数有重复（深色）",
+            UiStyle.all.size,
             UiStyle.all.map { UiStyle.courseTone(it, isDark = true) }.toSet().size
         )
         assertEquals(
-            "六套风格的课程色参数有重复（浅色）",
-            6,
+            "三套风格的课程色参数有重复（浅色）",
+            UiStyle.all.size,
             UiStyle.all.map { UiStyle.courseTone(it, isDark = false) }.toSet().size
         )
     }
@@ -157,7 +160,7 @@ class UiStyleTest {
      * 对比度只有 3:1，观感发脏。规矩统一成一句：浅页面配浅块深字、深页面配深块浅字。
      */
     @Test
-    fun `六套风格的课块明暗两套方向相反`() {
+    fun `三套风格的课块明暗两套方向相反`() {
         UiStyle.all.forEach { style ->
             val light = UiStyle.courseTone(style, isDark = false)
             val dark = UiStyle.courseTone(style, isDark = true)
@@ -213,6 +216,45 @@ class UiStyleTest {
         assertEquals(UiStyle.DEFAULT, UiStyle.sanitize(6))
         assertEquals(UiStyle.DEFAULT, UiStyle.sanitize(999))
         UiStyle.all.forEach { assertEquals(it, UiStyle.sanitize(it)) }
+    }
+
+    @Test
+    fun `旧风格升级后只会落在保留风格`() {
+        assertEquals(listOf(0, 3, 5), UiStyle.all)
+        assertEquals(UiStyle.ORIGINAL, UiStyle.sanitize(1))
+        assertEquals(UiStyle.MINIMAL, UiStyle.sanitize(2))
+        assertEquals(UiStyle.MINIMAL, UiStyle.sanitize(4))
+    }
+
+    @Test
+    fun `升级迁移当前配色并清理旧键且可重复运行`() = runBlocking {
+        val style = intPreferencesKey("ui_style")
+        val linear = intPreferencesKey("course_scheme_style_2")
+        val material = intPreferencesKey("course_scheme_style_4")
+        val minimal = intPreferencesKey("course_scheme_style_3")
+        val original = intPreferencesKey("course_scheme_style_0")
+        val old = preferencesOf(style to 2, linear to 1, material to 2, original to 0)
+        assertTrue(UiStyleMigration.shouldMigrate(old))
+        val migrated = UiStyleMigration.migrate(old)
+        assertEquals(preferencesOf(style to 3, minimal to 1, original to 0), migrated)
+        assertTrue(!UiStyleMigration.shouldMigrate(migrated))
+    }
+
+    @Test
+    fun `升级不覆盖保留风格本来就存有的配色`() = runBlocking {
+        val style = intPreferencesKey("ui_style")
+        val hyperOs = intPreferencesKey("course_scheme_style_1")
+        val original = intPreferencesKey("course_scheme_style_0")
+        val old = preferencesOf(style to 1, hyperOs to 2, original to CourseColorScheme.FOLLOW_STYLE)
+        val migrated = UiStyleMigration.migrate(old)
+        assertEquals(preferencesOf(style to 0, original to CourseColorScheme.FOLLOW_STYLE), migrated)
+    }
+
+    @Test
+    fun `内嵌圆角跟随边距且不会出现负值`() {
+        assertEquals(14.dp, insetCornerRadius(22.dp, 8.dp))
+        assertEquals(0.dp, insetCornerRadius(5.dp, 8.dp))
+        assertEquals(22.dp, insetCornerRadius(22.dp, 0.dp))
     }
 
     @Test
